@@ -1,0 +1,3357 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JASM Microcréditos | Sistema Operativo y Financiero</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Chart.js para gráficas financieras interactivas -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            jasm: {
+              bg: '#060B16',
+              surface: '#0C1426',
+              card: '#111C33',
+              border: '#1E2D4A',
+              sapphire: '#2563EB',
+              cyan: '#0EA5E9',
+              emerald: '#10B981',
+              gold: '#D4AF37',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- ==================== MÓDULO CSS: STYLES ==================== -->
+  <style>
+    body {
+      background-color: #060B16;
+      color: #F1F5F9;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: #060B16;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #1E2D4A;
+      border-radius: 9999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #2563EB;
+    }
+
+    .glass-card {
+      background: linear-gradient(145deg, rgba(17, 28, 51, 0.92), rgba(12, 20, 38, 0.96));
+      border: 1px solid rgba(56, 189, 248, 0.12);
+      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6);
+    }
+
+    .glass-card:hover {
+      border-color: rgba(56, 189, 248, 0.28);
+    }
+
+    @media print {
+      @page {
+        size: letter;
+        margin: 12mm;
+      }
+
+      body {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      aside,
+      header,
+      #toastContainer,
+      .no-print {
+        display: none !important;
+      }
+
+      main {
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+
+      body.printing-statement main,
+      body.printing-statement #clientDetailModal,
+      body.printing-statement #newLoanModal,
+      body.printing-statement #expenseModal,
+      body.printing-statement #pagareModal,
+      body.printing-statement #portalLinkModal {
+        display: none !important;
+      }
+
+      body.printing-statement #loanStatementModal {
+        position: static !important;
+        inset: auto !important;
+        background: #ffffff !important;
+        padding: 0 !important;
+        display: block !important;
+      }
+
+      body.printing-statement #loanStatementModal > div {
+        max-height: none !important;
+        overflow: visible !important;
+        border: none !important;
+        box-shadow: none !important;
+        background: #ffffff !important;
+      }
+
+      body.printing-statement #jasmPrintSheet {
+        box-shadow: none !important;
+        border: none !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+
+      .glass-card {
+        background: #ffffff !important;
+        border: 1px solid #cbd5e1 !important;
+        box-shadow: none !important;
+        color: #0f172a !important;
+      }
+
+      .text-white,
+      .text-slate-200,
+      .text-slate-300 {
+        color: #0f172a !important;
+      }
+
+      .text-slate-400,
+      .text-slate-500 {
+        color: #475569 !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row selection:bg-blue-600 selection:text-white">
+
+  <!-- Toast / Notificación flotante -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==================== SHELL PRINCIPAL (BARRA LATERAL + HEADER) ==================== -->
+  <aside class="w-full lg:w-68 lg:min-h-screen bg-[#091020] border-b lg:border-b-0 lg:border-r border-slate-800/80 flex flex-col justify-between shrink-0 z-30">
+    <div>
+      <!-- Brand / Logo JASM -->
+      <div class="p-4 lg:p-5 flex items-center justify-between lg:justify-start gap-3 border-b border-slate-800/70">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-full bg-gradient-to-br from-[#0F2342] to-[#081224] border-2 border-[#D4AF37] flex items-center justify-center shadow-lg shadow-blue-950/60 shrink-0">
+            <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">
+              <rect x="6" y="18" width="3.5" height="7" rx="1" fill="#64748B"/>
+              <rect x="11.5" y="15" width="3.5" height="10" rx="1" fill="#94A3B8"/>
+              <rect x="17" y="12" width="3.5" height="13" rx="1" fill="#38BDF8"/>
+              <rect x="22.5" y="9" width="3.5" height="16" rx="1" fill="#10B981"/>
+              <path d="M6 15L13 11L17 13L25 6M25 6H20.5M25 6V10.5" stroke="#D4AF37" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-extrabold tracking-tight text-base text-white">JASM</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-500/15 text-sky-400 border border-sky-500/20">PRO</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-tight">Confianza que impulsa</p>
+          </div>
+        </div>
+
+        <!-- Botón rápido nuevo crédito en móvil -->
+        <button type="button" data-action="open-new-loan" class="lg:hidden px-3 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-blue-600/25 active:scale-95 transition">
+          <i data-lucide="plus" class="w-4 h-4"></i> Crédito
+        </button>
+      </div>
+
+      <!-- Navegación -->
+      <nav class="p-2 lg:p-4 flex lg:flex-col gap-1 overflow-x-auto">
+        <button type="button" data-tab="dashboard" id="nav-dashboard" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium bg-blue-600/15 text-sky-400 border border-sky-500/25 whitespace-nowrap transition">
+          <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0"></i>
+          <span>Dashboard</span>
+        </button>
+        <button type="button" data-tab="cobranza" id="nav-cobranza" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="wallet" class="w-4 h-4 shrink-0"></i>
+          <span>Cobranza del Día</span>
+          <span id="badgeCobrosHoy" class="ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400">3</span>
+        </button>
+        <button type="button" data-tab="clientes" id="nav-clientes" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
+          <span>Cartera & Clientes</span>
+        </button>
+        <button type="button" data-tab="balances" id="nav-balances" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="bar-chart-3" class="w-4 h-4 shrink-0"></i>
+          <span>Balances</span>
+        </button>
+        <button type="button" data-tab="caja" id="nav-caja" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="landmark" class="w-4 h-4 shrink-0"></i>
+          <span>Caja & Reportes</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Pie de barra lateral (Solo Desktop) -->
+    <div class="hidden lg:block p-4 border-t border-slate-800/70 space-y-3">
+      <div class="p-3.5 rounded-xl bg-gradient-to-br from-blue-950/60 to-slate-900/90 border border-blue-800/30">
+        <div class="flex items-center justify-between text-xs text-slate-300 mb-1">
+          <span>Meta Cobranza Hoy</span>
+          <span id="sidebarMetaPct" class="font-bold text-emerald-400">79%</span>
+        </div>
+        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+          <div id="sidebarMetaBar" class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full transition-all duration-500" style="width: 79%"></div>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-2">Ruta Centro · Cobrador Luis M.</p>
+      </div>
+      <div class="flex items-center gap-2.5 px-2">
+        <div class="w-8 h-8 rounded-full bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-xs font-bold text-sky-400">JM</div>
+        <div class="overflow-hidden">
+          <p class="text-xs font-semibold text-white truncate">Admin JASM</p>
+          <p class="text-[11px] text-emerald-400 flex items-center gap-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span> En línea
+          </p>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Contenido Principal -->
+  <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">
+
+    <!-- Header superior contextual -->
+    <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2 text-xs text-sky-400 font-medium mb-1">
+          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+          <span>JASM MICROCRÉDITOS · SISTEMA OPERATIVO</span>
+        </div>
+        <h1 id="pageTitle" class="text-xl sm:text-2xl font-bold text-white tracking-tight">Resumen Ejecutivo</h1>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-xs flex items-center gap-2">
+          <i data-lucide="shield" class="w-3.5 h-3.5 text-amber-400"></i>
+          <select id="activeUserRole" class="bg-transparent text-slate-200 font-semibold focus:outline-none cursor-pointer">
+            <option value="Director" class="bg-slate-900">Rol: Director (Admin)</option>
+            <option value="Gerente" class="bg-slate-900">Rol: Gerente</option>
+            <option value="Cobrador" class="bg-slate-900">Rol: Cobrador</option>
+          </select>
+        </div>
+
+        <button type="button" data-tab="caja" id="headerCajaBadge" class="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="headerCajaStatusText">Caja Abierta (08:00 - 22:00)</span>
+        </button>
+
+        <div class="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 text-xs text-slate-300 flex items-center gap-2">
+          <i data-lucide="calendar" class="w-3.5 h-3.5 text-sky-400"></i>
+          <span id="currentDateLabel">Hoy</span>
+        </div>
+        <button type="button" data-action="open-new-loan" class="hidden lg:flex px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white text-sm font-semibold items-center gap-2 shadow-lg shadow-blue-600/25 transition active:scale-95">
+          <i data-lucide="plus-circle" class="w-4 h-4"></i>
+          <span>Nuevo Préstamo</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Contenedores vacíos: cada módulo inyecta aquí su propia plantilla HTML -->
+    <section id="view-dashboard" class="space-y-6"></section>
+    <section id="view-cobranza" class="hidden space-y-6"></section>
+    <section id="view-clientes" class="hidden space-y-6"></section>
+    <section id="view-balances" class="hidden space-y-6"></section>
+    <section id="view-caja" class="hidden space-y-6"></section>
+
+  </main>
+
+  <!-- ==================== MODAL: ESTADO DE CUENTA Y AMORTIZACIÓN IMPRIMIBLE JASM ==================== -->
+  <div id="loanStatementModal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-4xl w-full shadow-2xl flex flex-col max-h-[94vh]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 no-print shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-blue-600/20 border border-[#D4AF37]/50 flex items-center justify-center text-[#D4AF37]">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-white">Estado de Cuenta y Tabla de Amortización · JASM</h3>
+            <p class="text-[11px] text-slate-400">Formato oficial listo para imprimir o guardar en PDF</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" data-action="print-loan-statement" class="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white text-xs font-bold shadow-lg shadow-blue-600/25 flex items-center gap-1.5 transition">
+            <i data-lucide="printer" class="w-4 h-4"></i>
+            <span>Imprimir / Guardar PDF</span>
+          </button>
+          <button type="button" data-close-modal="loanStatementModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3 sm:p-6 overflow-y-auto bg-slate-950/60">
+        <div id="jasmPrintSheet" class="bg-white text-slate-900 rounded-xl shadow-xl p-5 sm:p-8 mx-auto max-w-[820px] border border-slate-200 space-y-5">
+          <div class="flex items-start justify-between border-b-2 border-[#0F2342] pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl bg-[#0F2342] border-2 border-[#D4AF37] flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">
+                  <rect x="6" y="18" width="3.5" height="7" rx="1" fill="#94A3B8"/>
+                  <rect x="11.5" y="15" width="3.5" height="10" rx="1" fill="#CBD5E1"/>
+                  <rect x="17" y="12" width="3.5" height="13" rx="1" fill="#38BDF8"/>
+                  <rect x="22.5" y="9" width="3.5" height="16" rx="1" fill="#10B981"/>
+                  <path d="M6 15L13 11L17 13L25 6M25 6H20.5M25 6V10.5" stroke="#D4AF37" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div>
+                <div class="flex items-center gap-1.5">
+                  <span class="font-extrabold text-base tracking-tight text-[#0F2342]">JASM MICROCRÉDITOS</span>
+                  <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#0F2342] text-[#D4AF37]">OFICIAL</span>
+                </div>
+                <p class="text-[11px] text-slate-500">Confianza que impulsa · Tel: 55 6572 2423</p>
+              </div>
+            </div>
+            <div class="text-right">
+              <span class="text-[10px] font-bold uppercase tracking-widest text-[#D4AF37] block">Estado de Cuenta</span>
+              <h2 class="text-base sm:text-lg font-extrabold text-[#1E3A8A] tracking-tight">DETALLE DE PRÉSTAMO</h2>
+              <span id="stmtFechaEmision" class="text-[10px] text-slate-500">Emitido: Hoy</span>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-[#0F2342] to-[#1E3A8A] text-white px-4 py-2.5 rounded-xl">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2 h-2 rounded-full bg-[#D4AF37]"></span>
+              <span id="stmtClienteNombre" class="font-extrabold text-sm sm:text-base tracking-wide uppercase">NOMBRE DEL CLIENTE</span>
+            </div>
+            <span id="stmtCuotasPendientesBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-[#D4AF37]/20 text-[#FDE68A] border border-[#D4AF37]/50">
+              0 Cuotas pendientes
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200/90 text-xs">
+            <div class="space-y-1.5">
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Código/Ref.:</span>
+                <strong id="stmtCodigo" class="text-slate-800">JASM-001</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Capital actual:</span>
+                <strong id="stmtCapitalActual" class="text-slate-900">$0.00</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Próximo Pago:</span>
+                <strong id="stmtProximoPago" class="text-[#1E3A8A]">--/--/----</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Balance pendiente:</span>
+                <strong id="stmtBalancePendiente" class="text-slate-900">$0.00</strong>
+              </div>
+            </div>
+
+            <div class="space-y-1.5 sm:border-x sm:border-slate-200 sm:px-4">
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Fecha apertura:</span>
+                <strong id="stmtFechaApertura" class="text-slate-800">--/--/----</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Amortización:</span>
+                <strong class="text-slate-800">INTERÉS FIJO</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Capital inicial:</span>
+                <strong id="stmtCapitalInicial" class="text-slate-900">$0.00</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Total Por Saldar:</span>
+                <strong id="stmtTotalPorSaldar" class="text-slate-900">$0.00</strong>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Cuotas:</span>
+                <strong id="stmtCuotasProgreso" class="text-slate-900">0/0</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Interés:</span>
+                <strong id="stmtTasaInteres" class="text-slate-800">0%</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Modalidad:</span>
+                <strong id="stmtModalidad" class="text-[#0F2342] uppercase">SEMANAL</strong>
+              </div>
+              <div class="flex justify-between sm:justify-start sm:gap-2">
+                <span class="text-slate-500">Parcial pendiente:</span>
+                <strong id="stmtParcialPendiente" class="text-slate-800">$0</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#0F2342] flex items-center gap-1.5">
+                <span class="w-1.5 h-4 rounded-full bg-[#D4AF37]"></span>
+                <span>Pagos realizados</span>
+              </h4>
+              <span id="stmtCobradorLabel" class="text-[11px] text-slate-500">Cobrador: Luis Mendoza</span>
+            </div>
+
+            <div class="overflow-x-auto rounded-lg border border-slate-200">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr class="bg-[#0F2342] text-white uppercase tracking-wider">
+                    <th class="py-2 px-2.5">Fecha</th>
+                    <th class="py-2 px-2.5">Capital</th>
+                    <th class="py-2 px-2.5">Interés</th>
+                    <th class="py-2 px-2.5">Mora</th>
+                    <th class="py-2 px-2.5">Descuento</th>
+                    <th class="py-2 px-2.5">Total Pagado</th>
+                    <th class="py-2 px-2.5 text-right">Capital Restante</th>
+                  </tr>
+                </thead>
+                <tbody id="stmtPagosBody" class="divide-y divide-slate-200 bg-white text-slate-700"></tbody>
+              </table>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-sky-50 border border-sky-200/80 text-center">
+              <div>
+                <span class="text-[10px] text-slate-500 block">Total Capital Pagado</span>
+                <strong id="stmtTotalCapPagado" class="text-xs sm:text-sm font-extrabold text-slate-900">$0.00</strong>
+              </div>
+              <div>
+                <span class="text-[10px] text-slate-500 block">Total Interés Pagado</span>
+                <strong id="stmtTotalIntPagado" class="text-xs sm:text-sm font-extrabold text-slate-900">$0.00</strong>
+              </div>
+              <div>
+                <span class="text-[10px] text-slate-500 block">Total Mora Pagada</span>
+                <strong id="stmtTotalMoraPagada" class="text-xs sm:text-sm font-extrabold text-slate-900">$0</strong>
+              </div>
+              <div>
+                <span class="text-[10px] text-[#1E3A8A] font-semibold block">Total General</span>
+                <strong id="stmtTotalGeneralPagado" class="text-sm sm:text-base font-extrabold text-[#1E3A8A]">$0.00</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#0F2342] flex items-center gap-1.5">
+              <span class="w-1.5 h-4 rounded-full bg-[#1E3A8A]"></span>
+              <span>Tabla de Amortización</span>
+            </h4>
+
+            <div class="overflow-x-auto rounded-lg border border-slate-200">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr class="bg-[#1E3A8A] text-white uppercase tracking-wider">
+                    <th class="py-2 px-2.5">Cuota</th>
+                    <th class="py-2 px-2.5">Fecha</th>
+                    <th class="py-2 px-2.5">Capital</th>
+                    <th class="py-2 px-2.5">Interés</th>
+                    <th class="py-2 px-2.5">Cuota</th>
+                    <th class="py-2 px-2.5">Balance</th>
+                    <th class="py-2 px-2.5 text-right">Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="stmtAmortizacionBody" class="divide-y divide-slate-200 bg-white text-slate-700"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+            <span>Documento informativo emitido por <strong class="text-[#0F2342]">JASM Microcréditos</strong> · Conserva este comprobante.</span>
+            <span>Validación digital JASM-PRO</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: REGISTRAR GASTO / RETIRO AUTORIZADO ==================== -->
+  <div id="expenseModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
+            <i data-lucide="receipt" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-white">Registrar Gasto o Retiro Autorizado</h3>
+            <p class="text-xs text-slate-400">Descuenta directamente del efectivo en caja y balances</p>
+          </div>
+        </div>
+        <button type="button" data-close-modal="expenseModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="expenseForm" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Tipo de Egreso</label>
+          <select id="expenseType" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+            <option value="Gasto Operativo">Gasto Operativo (Gasolina, papelería, viáticos)</option>
+            <option value="Retiro Autorizado">Retiro Autorizado de Bóveda</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Concepto / Detalle</label>
+          <input type="text" id="expenseConcept" required placeholder="Ej. Gasolina ruta centro" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Monto ($)</label>
+            <input type="number" id="expenseAmount" min="1" step="1" required placeholder="250" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Cobrador / Responsable</label>
+            <select id="expenseCobrador" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+              <option value="Luis Mendoza">Luis Mendoza</option>
+              <option value="Carlos Ruiz">Carlos Ruiz</option>
+              <option value="Admin JASM">Admin JASM</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Autorizado por</label>
+          <input type="text" id="expenseAuthorizer" value="Director (Admin)" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="expenseModal" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Registrar Egreso</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: FICHA DEL CLIENTE DESDE PAGO EN CAJA ==================== -->
+  <div id="clientDetailModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-full bg-blue-600/20 border border-sky-500/30 flex items-center justify-center text-sky-400 font-bold" id="cdInitials">MC</div>
+          <div>
+            <h3 id="cdNombre" class="text-base font-bold text-white">Nombre del Cliente</h3>
+            <p id="cdCobrador" class="text-xs text-sky-400">Cobrador: Luis Mendoza</p>
+          </div>
+        </div>
+        <button type="button" data-close-modal="clientDetailModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3 text-xs">
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+          <span class="text-slate-400 block">Teléfono / WhatsApp</span>
+          <span id="cdTel" class="font-semibold text-white">55 1234 5678</span>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+          <span class="text-slate-400 block">Score Crediticio</span>
+          <span id="cdScore" class="font-bold text-emerald-400">890 pts (Verde)</span>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+          <span class="text-slate-400 block">Crédito Otorgado</span>
+          <span id="cdMonto" class="font-bold text-white">$10,000</span>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+          <span class="text-slate-400 block">Saldo Pendiente</span>
+          <span id="cdSaldo" class="font-bold text-sky-400">$4,800</span>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 text-xs space-y-1">
+        <div class="flex justify-between">
+          <span class="text-slate-400">Dirección:</span>
+          <span id="cdDireccion" class="text-slate-200 font-medium">Av. Hidalgo #45, Centro</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Aval / Garantía:</span>
+          <span id="cdAval" class="text-slate-200 font-medium">Jorge Ramírez (Familiar)</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Último pago reportado:</span>
+          <span id="cdUltimoPago" class="text-emerald-400 font-bold">$1,504</span>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button type="button" id="cdOpenStatementBtn" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-[#D4AF37] border border-[#D4AF37]/30 text-xs font-semibold flex items-center gap-1.5">
+          <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+          <span>Hoja de Amortización</span>
+        </button>
+        <button type="button" data-close-modal="clientDetailModal" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Cerrar Expediente</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: NUEVO PRÉSTAMO ==================== -->
+  <div id="newLoanModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-sky-400">
+            <i data-lucide="calculator" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-white">Originar Nuevo Crédito</h3>
+            <p class="text-xs text-slate-400">Simulador automático de cuotas JASM</p>
+          </div>
+        </div>
+        <button type="button" data-close-modal="newLoanModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="newLoanForm" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Nombre del Cliente</label>
+            <input type="text" id="loanClientName" required placeholder="Ej. Mariana Hernández" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Cobrador Asignado</label>
+            <select id="loanCobrador" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+              <option value="Luis Mendoza">Luis Mendoza</option>
+              <option value="Carlos Ruiz">Carlos Ruiz</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Monto a Prestar ($)</label>
+            <input type="number" id="loanAmount" value="5000" min="500" step="100" required class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Interés Total (%)</label>
+            <input type="number" id="loanRate" value="20" min="1" max="100" required class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Frecuencia de Pago</label>
+            <select id="loanFreq" class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+              <option value="Diaria">Diaria</option>
+              <option value="Semanal" selected>Semanal</option>
+              <option value="Quincenal">Quincenal</option>
+              <option value="Mensual">Mensual</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Número de Cuotas</label>
+            <input type="number" id="loanInstallments" value="10" min="1" max="60" required class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+        </div>
+
+        <div class="p-4 rounded-xl bg-gradient-to-r from-blue-950/70 to-slate-900 border border-sky-500/25 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-xs text-slate-400 block">Cuota <span id="previewFreqLabel">Semanal</span></span>
+              <span id="previewInstallmentAmount" class="text-xl font-extrabold text-sky-400">$600</span>
+            </div>
+            <div class="text-right">
+              <span class="text-xs text-slate-400 block">Total a Pagar</span>
+              <span id="previewTotalPayable" class="text-base font-bold text-emerald-400">$6,000</span>
+            </div>
+          </div>
+
+          <div class="max-h-36 overflow-y-auto border-t border-slate-800 pt-2">
+            <table class="w-full text-[11px] text-left">
+              <thead>
+                <tr class="text-slate-400 border-b border-slate-800/80">
+                  <th class="py-1">#</th>
+                  <th class="py-1">Fecha</th>
+                  <th class="py-1">Cuota</th>
+                  <th class="py-1">Interés</th>
+                  <th class="py-1">Capital</th>
+                  <th class="py-1 text-right">Saldo</th>
+                </tr>
+              </thead>
+              <tbody id="amortizationPreviewBody" class="divide-y divide-slate-800/40 text-slate-300"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button type="button" data-close-modal="newLoanModal" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition">Cancelar</button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white text-xs font-bold shadow-lg shadow-blue-600/25 transition">Desembolsar Préstamo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PAGARÉ LEGAL LGTOC ==================== -->
+  <div id="pagareModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <i data-lucide="file-check-2" class="w-5 h-5 text-sky-400"></i>
+          <span>Pagaré Mercantil (LGTOC México)</span>
+        </h3>
+        <button type="button" data-close-modal="pagareModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="pagareContent" class="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 leading-relaxed space-y-3 font-mono">
+        <p class="text-center font-bold text-white text-sm">PAGARÉ ÚNICO · JASM MICROCRÉDITOS</p>
+        <p>Debo y pagaré incondicionalmente por este Pagaré a la orden de <strong class="text-white">JASM MICROCRÉDITOS</strong>, en esta plaza o en cualquier otra que se me requiera de pago, la cantidad de <strong class="text-emerald-400">$12,000.00 MXN (DOCE MIL PESOS 00/100 M.N.)</strong>, valor recibido a mi entera satisfacción.</p>
+        <p>Este pagaré forma parte de una serie numerada del 1 al 10 y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos, conforme al artículo 79 de la <strong class="text-sky-400">Ley General de Títulos y Operaciones de Crédito (LGTOC)</strong>.</p>
+        <p>En caso de mora, causará un interés moratorio del <strong class="text-rose-400">5% mensual</strong> sobre saldos insolutos hasta su total liquidación.</p>
+        <div class="pt-4 border-t border-slate-800 flex justify-between text-[11px] text-slate-400">
+          <span>Suscriptor: María González López</span>
+          <span>Firma: _______________________</span>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" data-action="print-document" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5">
+          <i data-lucide="printer" class="w-4 h-4"></i> Imprimir / Guardar PDF
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PORTAL EXCLUSIVO DE CLIENTES ==================== -->
+  <div id="portalLinkModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <i data-lucide="shield-check" class="w-5 h-5 text-emerald-400"></i>
+          <span>Portal Exclusivo para Clientes</span>
+        </h3>
+        <button type="button" data-close-modal="portalLinkModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        Comparte este enlace con tus clientes registrados. El portal valida su teléfono/INE contra tu base de datos: <strong class="text-emerald-400">solo si existen en tu cartera</strong> les permite activar su cuenta y consultar su saldo y pagos.
+      </p>
+      <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+        <span class="text-xs text-sky-400 truncate">https://jasm-creditos.app/portal?org=JASM-MX</span>
+        <button type="button" data-action="copy-portal-link" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shrink-0">
+          Copiar
+        </button>
+      </div>
+      <div class="pt-2 border-t border-slate-800 space-y-2">
+        <label class="block text-[11px] font-semibold text-slate-400 uppercase">Probar validación de acceso de cliente:</label>
+        <div class="flex gap-2">
+          <input type="text" id="testClientQuery" placeholder="Ej. Rosa Linares o Sofía Peralta" class="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+          <button type="button" data-action="validate-portal-client" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Validar</button>
+        </div>
+        <p id="portalValidationResult" class="text-xs hidden"></p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==================== MÓDULO 1: UTILS ====================
+    window.JASM = window.JASM || {};
+
+    window.JASM.utils = {
+      todayISO() {
+        return new Date().toISOString().slice(0, 10);
+      },
+
+      fmt(num) {
+        return '$' + Number(num || 0).toLocaleString('es-MX', { maximumFractionDigits: 0 });
+      },
+
+      fmtExact(num) {
+        return '$' + Number(num || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      },
+
+      refreshIcons() {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      },
+
+      showToast(message, type = 'success') {
+        const container = document.getElementById('toastContainer');
+        if (!container) return;
+        const toast = document.createElement('div');
+        const colors = {
+          success: 'bg-[#0C192C] border-emerald-500/40 text-emerald-300',
+          info: 'bg-[#0C192C] border-sky-500/40 text-sky-300',
+          error: 'bg-[#1F121D] border-rose-500/40 text-rose-300'
+        };
+        toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-2xl text-xs font-medium flex items-center gap-2.5 max-w-sm transition-all duration-300 ${colors[type] || colors.info}`;
+        toast.innerHTML = `<span>${message}</span>`;
+        container.appendChild(toast);
+
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(10px)';
+          setTimeout(() => toast.remove(), 300);
+        }, 3500);
+      },
+
+      copyToClipboard(text, successMsg = 'Copiado al portapapeles.') {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        this.showToast(successMsg, 'success');
+      },
+
+      downloadExcelHtml(filename, title, tableHtml) {
+        const html = `
+          <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+          <head><meta charset="UTF-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;}th,td{border:1px solid #94a3b8;padding:6px 10px;}th{background:#0f172a;color:#ffffff;}</style></head>
+          <body><h2>JASM Microcréditos - ${title}</h2>${tableHtml}</body></html>`;
+        const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+    };
+
+    // ==================== MÓDULO 2: DATABASE & MOTOR FINANCIERO ====================
+    (function () {
+      const { todayISO } = window.JASM.utils;
+      const hoy = todayISO();
+
+      const state = {
+        userRole: 'Director',
+        cajaAbierta: true,
+        cajaOverrideMode: 'auto',
+        saldoInicialCaja: 5000,
+        saldosInicialesCobrador: {
+          'Luis Mendoza': 3000,
+          'Carlos Ruiz': 2000
+        },
+        capitalActivo: 612450,
+        interesesCobrados: 148900,
+        cajaDisponible: 7520,
+        moraTotal: 12180,
+        metaHoy: 9500,
+        cobradoHoy: 7520,
+        capitalCobradoHoy: 6016,
+        interesCobradoHoy: 1504,
+        prestadoHoy: 5000,
+        interesGeneradoHoy: 1000,
+        cobranzaFilter: 'todas',
+        pagosReportadosHoy: [
+          { id: 101, cuotaId: 5, fecha: hoy, hora: '09:15 AM', cliente: 'Valeria Gómez', cobrador: 'Luis Mendoza', capital: 2560, interes: 640, mora: 0, cargos: 0, descuento: 0, total: 3200, confirmado: true, tel: '55 4433 2211', direccion: 'Calle Juárez #12, Col. Centro', aval: 'Martha Gómez', montoCredito: 18000, saldoRestante: 6400, score: '920 pts (Verde)' },
+          { id: 102, cuotaId: 102, fecha: hoy, hora: '10:42 AM', cliente: 'María González López', cobrador: 'Carlos Ruiz', capital: 1920, interes: 480, mora: 0, cargos: 0, descuento: 0, total: 2400, confirmado: true, tel: '55 9876 5432', direccion: 'Av. Reforma #88, Norte', aval: 'Pedro López', montoCredito: 10000, saldoRestante: 4800, score: '890 pts (Verde)' },
+          { id: 103, cuotaId: 3, fecha: hoy, hora: '12:18 PM', cliente: 'Sofía Peralta', cobrador: 'Luis Mendoza', capital: 1536, interes: 384, mora: 0, cargos: 0, descuento: 0, total: 1920, confirmado: true, tel: '55 1122 3344', direccion: 'Privada del Sol #4, Sur', aval: 'Elena Peralta', montoCredito: 25000, saldoRestante: 13080, score: '840 pts (Verde)' }
+        ],
+        desembolsosRegistro: [
+          { id: 201, fecha: hoy, hora: '11:30 AM', cliente: 'Ana Torres', cobrador: 'Luis Mendoza', capital: 5000, interesProgramado: 1000, totalContratado: 6000, estado: 'Al día' }
+        ],
+        gastosRegistro: [],
+        historialCortes: [
+          { fecha: 'Ayer · 10:00 PM', tipo: 'Automático (10:00 PM)', entrega: 'Luis Mendoza', recibe: 'Sistema JASM', cobrado: 8400, diferencia: 0, saldoCierre: 5000 },
+          { fecha: 'Antier · 10:00 PM', tipo: 'Automático (10:00 PM)', entrega: 'Carlos Ruiz', recibe: 'Sistema JASM', cobrado: 7950, diferencia: 0, saldoCierre: 6200 }
+        ],
+        cuotasHoy: [
+          { id: 1, cliente: 'Rosa Linares', cobrador: 'Luis Mendoza', tel: '525512345678', cuota: 2700, mora: 240, frecuencia: 'Semanal', pagado: false, atraso: '18 días', tipo: 'vencidas' },
+          { id: 2, cliente: 'Marcos Tovar', cobrador: 'Luis Mendoza', tel: '525587654321', cuota: 1700, mora: 150, frecuencia: 'Semanal', pagado: false, atraso: '9 días', tipo: 'vencidas' },
+          { id: 3, cliente: 'Sofía Peralta', cobrador: 'Luis Mendoza', tel: '525511223344', cuota: 1920, mora: 0, frecuencia: 'Quincenal', pagado: true, atraso: 'Cobrado', tipo: 'hoy' },
+          { id: 4, cliente: 'Eduardo Castillo', cobrador: 'Carlos Ruiz', tel: '525599887766', cuota: 2100, mora: 200, frecuencia: 'Semanal', pagado: false, atraso: '22 días', tipo: 'vencidas' },
+          { id: 5, cliente: 'Valeria Gómez', cobrador: 'Luis Mendoza', tel: '525544332211', cuota: 3200, mora: 0, frecuencia: 'Semanal', pagado: true, atraso: 'Cobrado', tipo: 'hoy' }
+        ],
+        clientes: [
+          { codigoRef: 'JASM-1042', fechaApertura: '10/06/2026', nombre: 'María González López', cobrador: 'Carlos Ruiz', monto: 10000, tasaTotal: 20, cuotasTotales: 10, cuotasPagadas: 6, saldo: 4800, frecuencia: 'Semanal', avance: 60, estado: 'Al día', score: 890, scoreColor: 'Verde' },
+          { codigoRef: 'JASM-1038', fechaApertura: '02/06/2026', nombre: 'Sofía Peralta', cobrador: 'Luis Mendoza', monto: 25000, tasaTotal: 20, cuotasTotales: 15, cuotasPagadas: 8, saldo: 13080, frecuencia: 'Quincenal', avance: 53, estado: 'Al día', score: 840, scoreColor: 'Verde' },
+          { codigoRef: 'JASM-1029', fechaApertura: '24/05/2026', nombre: 'Rosa Linares', cobrador: 'Luis Mendoza', monto: 15000, tasaTotal: 20, cuotasTotales: 10, cuotasPagadas: 5, saldo: 8820, frecuencia: 'Semanal', avance: 50, estado: 'Mora leve', score: 520, scoreColor: 'Naranja' },
+          { codigoRef: 'JASM-1019', fechaApertura: '15/04/2026', nombre: 'Carlos Mendoza Ruiz', cobrador: 'Carlos Ruiz', monto: 30000, tasaTotal: 20, cuotasTotales: 6, cuotasPagadas: 4, saldo: 9000, frecuencia: 'Mensual', avance: 67, estado: 'Al día', score: 730, scoreColor: 'Amarillo' },
+          { codigoRef: 'JASM-1033', fechaApertura: '28/05/2026', nombre: 'Eduardo Castillo', cobrador: 'Carlos Ruiz', monto: 12000, tasaTotal: 20, cuotasTotales: 10, cuotasPagadas: 5, saldo: 6900, frecuencia: 'Semanal', avance: 50, estado: 'Mora leve', score: 340, scoreColor: 'Rojo' },
+          { codigoRef: 'JASM-1045', fechaApertura: '12/06/2026', nombre: 'Valeria Gómez', cobrador: 'Luis Mendoza', monto: 18000, tasaTotal: 20, cuotasTotales: 10, cuotasPagadas: 7, saldo: 6400, frecuencia: 'Semanal', avance: 70, estado: 'Al día', score: 920, scoreColor: 'Verde' }
+        ],
+        movimientosCaja: [
+          { hora: '09:15 AM', concepto: 'Cobro confirmado: Valeria Gómez (Cobrador: Luis Mendoza)', tipo: 'Ingreso', monto: 3200 },
+          { hora: '10:42 AM', concepto: 'Cobro confirmado: María González López (Cobrador: Carlos Ruiz)', tipo: 'Ingreso', monto: 2400 },
+          { hora: '11:30 AM', concepto: 'Préstamo otorgado: Ana Torres (Genera $1,000 de interés)', tipo: 'Egreso', monto: 5000 },
+          { hora: '12:18 PM', concepto: 'Cobro confirmado: Sofía Peralta (Cobrador: Luis Mendoza)', tipo: 'Ingreso', monto: 1920 }
+        ]
+      };
+
+      function syncFinancialTotalsFromRecords() {
+        const pagosConfirmados = state.pagosReportadosHoy.filter(p => p.confirmado);
+        const totalCobradoConfirmado = pagosConfirmados.reduce((acc, p) => acc + Number(p.total || 0), 0);
+        const totalCapitalCobrado = pagosConfirmados.reduce((acc, p) => acc + Number(p.capital || 0), 0);
+        const totalInteresCobrado = pagosConfirmados.reduce((acc, p) => acc + Number(p.interes || 0), 0);
+
+        const totalPrestado = state.desembolsosRegistro.reduce((acc, d) => acc + Number(d.capital || 0), 0);
+        const totalInteresProg = state.desembolsosRegistro.reduce((acc, d) => acc + Number(d.interesProgramado || 0), 0);
+        const totalGastos = state.gastosRegistro.reduce((acc, g) => acc + Number(g.monto || 0), 0);
+
+        state.cobradoHoy = totalCobradoConfirmado;
+        state.capitalCobradoHoy = totalCapitalCobrado;
+        state.interesCobradoHoy = totalInteresCobrado;
+        state.prestadoHoy = totalPrestado;
+        state.interesGeneradoHoy = totalInteresProg;
+        state.cajaDisponible = state.saldoInicialCaja + totalCobradoConfirmado - totalPrestado - totalGastos;
+      }
+
+      window.JASM.db = { state, syncFinancialTotalsFromRecords };
+    })();
+
+    // ==================== MÓDULO 3: CHARTS ====================
+    window.JASM.charts = {
+      flowChart: null,
+      portfolioChart: null,
+
+      init() {
+        const flowCanvas = document.getElementById('cashflowChart');
+        const portCanvas = document.getElementById('portfolioChart');
+
+        if (flowCanvas && !this.flowChart) {
+          const ctxFlow = flowCanvas.getContext('2d');
+          this.flowChart = new Chart(ctxFlow, {
+            type: 'bar',
+            data: {
+              labels: ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4'],
+              datasets: [
+                { label: 'Cobrado', data: [42500, 48900, 46200, 54800], backgroundColor: '#10B981', borderRadius: 8, barPercentage: 0.55 },
+                { label: 'Prestado', data: [35000, 41000, 38500, 44000], backgroundColor: '#2563EB', borderRadius: 8, barPercentage: 0.55 }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: { backgroundColor: '#0F172A', titleColor: '#F8FAFC', bodyColor: '#CBD5E1', borderColor: '#1E293B', borderWidth: 1, padding: 10 }
+              },
+              scales: {
+                x: { grid: { display: false }, ticks: { color: '#94A3B8', font: { size: 11 } } },
+                y: { grid: { color: 'rgba(148, 163, 184, 0.08)' }, ticks: { color: '#94A3B8', font: { size: 11 }, callback: (val) => '$' + (val / 1000) + 'k' } }
+              }
+            }
+          });
+        }
+
+        if (portCanvas && !this.portfolioChart) {
+          const ctxPort = portCanvas.getContext('2d');
+          this.portfolioChart = new Chart(ctxPort, {
+            type: 'doughnut',
+            data: {
+              labels: ['Al corriente', 'Por vencer', 'En mora'],
+              datasets: [{ data: [81.2, 11.2, 7.6], backgroundColor: ['#10B981', '#38BDF8', '#F43F5E'], borderWidth: 0, hoverOffset: 4 }]
+            },
+            options: { responsive: true, maintainAspectRatio: false, cutout: '76%', plugins: { legend: { display: false } } }
+          });
+        }
+      }
+    };
+
+    // ==================== MÓDULO 4: DASHBOARD ====================
+    window.JASM.dashboard = {
+      containerId: 'view-dashboard',
+      eventsBound: false,
+
+      template() {
+        return `
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div class="glass-card rounded-2xl p-5 relative overflow-hidden">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs font-medium text-slate-400">Capital Prestado Activo</span>
+                <div class="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-sky-400">
+                  <i data-lucide="briefcase" class="w-4 h-4"></i>
+                </div>
+              </div>
+              <div id="kpiCapitalActivo" class="text-2xl font-extrabold text-white tracking-tight">$0</div>
+              <div class="mt-2 flex items-center justify-between text-xs">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-emerald-400 font-semibold flex items-center gap-0.5"><i data-lucide="trending-up" class="w-3.5 h-3.5"></i> +8.4%</span>
+                  <span class="text-slate-500">vs. mes anterior</span>
+                </div>
+                <svg class="w-14 h-5 text-sky-400" viewBox="0 0 60 20" fill="none"><path d="M2 16L14 12L25 14L38 7L48 9L58 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-5 relative overflow-hidden">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs font-medium text-slate-400">Utilidad / Interés Cobrado</span>
+                <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
+                  <i data-lucide="badge-dollar-sign" class="w-4 h-4"></i>
+                </div>
+              </div>
+              <div id="kpiIntereses" class="text-2xl font-extrabold text-white tracking-tight">$0</div>
+              <div class="mt-2 flex items-center gap-1.5 text-xs">
+                <span class="text-emerald-400 font-semibold">Rendimiento 24.3%</span>
+                <span class="text-slate-500">realizado</span>
+              </div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-5 relative overflow-hidden">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs font-medium text-slate-400">Saldo Actual en Caja</span>
+                <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/25 flex items-center justify-center text-cyan-400">
+                  <i data-lucide="landmark" class="w-4 h-4"></i>
+                </div>
+              </div>
+              <div id="kpiCajaDisponible" class="text-2xl font-extrabold text-white tracking-tight">$0</div>
+              <div class="mt-2 flex items-center gap-1.5 text-xs">
+                <span class="text-sky-400 font-semibold">Efectivo confirmado</span>
+              </div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-5 relative overflow-hidden">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs font-medium text-slate-400">Monto en Mora / Atraso</span>
+                <div class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center text-rose-400">
+                  <i data-lucide="alert-triangle" class="w-4 h-4"></i>
+                </div>
+              </div>
+              <div id="kpiMoraTotal" class="text-2xl font-extrabold text-rose-400 tracking-tight">$0</div>
+              <div class="mt-2 flex items-center justify-between text-xs">
+                <div class="flex items-center gap-1.5">
+                  <span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 font-semibold">3.8% índice</span>
+                  <span class="text-slate-500">saludable (&lt;5%)</span>
+                </div>
+                <svg class="w-14 h-5 text-rose-400" viewBox="0 0 60 20" fill="none"><path d="M2 6L15 9L28 7L40 13L50 11L58 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            <button type="button" data-action="open-new-loan" class="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition active:scale-95">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i><span>Crear préstamo</span>
+            </button>
+            <button type="button" data-tab="cobranza" class="py-2.5 px-3 rounded-xl bg-[#0C1426] hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 transition">
+              <i data-lucide="credit-card" class="w-4 h-4 text-emerald-400"></i><span>Registrar pago</span>
+            </button>
+            <button type="button" data-action="bulk-whatsapp" class="py-2.5 px-3 rounded-xl bg-[#0C1426] hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 transition">
+              <i data-lucide="message-circle" class="w-4 h-4 text-sky-400"></i><span>Recordatorio WhatsApp</span>
+            </button>
+            <button type="button" data-action="open-pagare" class="py-2.5 px-3 rounded-xl bg-[#0C1426] hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 transition">
+              <i data-lucide="file-text" class="w-4 h-4 text-amber-400"></i><span>Generar pagaré</span>
+            </button>
+            <button type="button" data-action="open-portal" class="col-span-2 sm:col-span-1 py-2.5 px-3 rounded-xl bg-[#0C1426] hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 transition">
+              <i data-lucide="users" class="w-4 h-4 text-indigo-400"></i><span>Portal de clientes</span>
+            </button>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-sky-400">
+                  <i data-lucide="zap" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <h2 class="text-base font-bold text-white">Pulso de Cobranza Hoy</h2>
+                  <p class="text-xs text-slate-400">Seguimiento en tiempo real de cuotas programadas</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-3">
+                <button type="button" data-tab="cobranza" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition flex items-center gap-1.5">
+                  <span>Ir a Cobrar Cuotas</span><i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+              <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800/80">
+                <span class="text-xs text-slate-400 block">Meta de Cobro Hoy</span>
+                <span id="dashPorCobrar" class="text-xl font-bold text-white">$0</span>
+              </div>
+              <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800/80">
+                <span class="text-xs text-slate-400 block">Recaudado al Momento</span>
+                <span id="dashCobrado" class="text-xl font-bold text-emerald-400">$0</span>
+              </div>
+              <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800/80">
+                <span class="text-xs text-slate-400 block">Pendiente en Ruta</span>
+                <span id="dashPendiente" class="text-xl font-bold text-sky-400">$0</span>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-400">Efectividad de recuperación diaria</span>
+                <span id="dashPctText" class="font-bold text-emerald-400">0%</span>
+              </div>
+              <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                <div id="dashPctBar" class="h-full bg-gradient-to-r from-blue-600 via-sky-400 to-emerald-400 rounded-full transition-all duration-500" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="glass-card rounded-2xl p-5 lg:col-span-2 flex flex-col justify-between">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 class="text-base font-bold text-white">Flujo Semanal: Recuperación vs. Colocación</h3>
+                  <p class="text-xs text-slate-400">Comparativa de entradas por cobranza y nuevos desembolsos</p>
+                </div>
+                <div class="flex items-center gap-3 text-xs">
+                  <span class="flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Cobrado</span>
+                  <span class="flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span> Prestado</span>
+                </div>
+              </div>
+              <div class="relative h-64 w-full"><canvas id="cashflowChart"></canvas></div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-5 flex flex-col justify-between">
+              <div>
+                <h3 class="text-base font-bold text-white">Salud de la Cartera</h3>
+                <p class="text-xs text-slate-400">Distribución actual por estatus de pago</p>
+              </div>
+              <div class="relative h-52 w-full my-2 flex items-center justify-center">
+                <canvas id="portfolioChart"></canvas>
+                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span class="text-2xl font-extrabold text-white">92.4%</span>
+                  <span class="text-[11px] text-emerald-400 font-medium">Cartera Sana</span>
+                </div>
+              </div>
+              <div class="space-y-2 text-xs pt-2 border-t border-slate-800/80">
+                <div class="flex items-center justify-between"><span class="flex items-center gap-2 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Al corriente</span><span class="font-semibold text-white">81.2%</span></div>
+                <div class="flex items-center justify-between"><span class="flex items-center gap-2 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span> Por vencer (48h)</span><span class="font-semibold text-white">11.2%</span></div>
+                <div class="flex items-center justify-between"><span class="flex items-center gap-2 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> En mora</span><span class="font-semibold text-rose-400">7.6%</span></div>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      render() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+        container.innerHTML = this.template();
+        this.bindEvents();
+        this.refresh();
+        if (window.JASM.charts) {
+          window.JASM.charts.flowChart = null;
+          window.JASM.charts.portfolioChart = null;
+          window.JASM.charts.init();
+        }
+        window.JASM.utils.refreshIcons();
+      },
+
+      bindEvents() {
+        if (this.eventsBound) return;
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        container.addEventListener('click', (e) => {
+          const tabBtn = e.target.closest('[data-tab]');
+          if (tabBtn) {
+            window.JASM.app.switchTab(tabBtn.dataset.tab);
+            return;
+          }
+          const actionBtn = e.target.closest('[data-action]');
+          if (!actionBtn) return;
+
+          const action = actionBtn.dataset.action;
+          if (action === 'open-new-loan') window.JASM.modals.openNewLoan();
+          if (action === 'bulk-whatsapp') window.JASM.cobranza.sendBulkWhatsAppReminder();
+          if (action === 'open-pagare') window.JASM.modals.open('pagareModal');
+          if (action === 'open-portal') window.JASM.modals.open('portalLinkModal');
+        });
+
+        this.eventsBound = true;
+      },
+
+      refresh() {
+        const { state } = window.JASM.db;
+        const { fmt } = window.JASM.utils;
+
+        const setEl = (id, text) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = text;
+        };
+
+        setEl('kpiCapitalActivo', fmt(state.capitalActivo));
+        setEl('kpiIntereses', fmt(state.interesesCobrados));
+        setEl('kpiCajaDisponible', fmt(state.cajaDisponible));
+        setEl('kpiMoraTotal', fmt(state.moraTotal));
+
+        const pendiente = Math.max(0, state.metaHoy - state.cobradoHoy);
+        const pct = state.metaHoy > 0 ? Math.min(100, (state.cobradoHoy / state.metaHoy) * 100) : 0;
+
+        setEl('dashPorCobrar', fmt(state.metaHoy));
+        setEl('dashCobrado', fmt(state.cobradoHoy));
+        setEl('dashPendiente', fmt(pendiente));
+        setEl('dashPctText', pct.toFixed(1) + '%');
+
+        const dashBar = document.getElementById('dashPctBar');
+        if (dashBar) dashBar.style.width = pct.toFixed(1) + '%';
+
+        setEl('sidebarMetaPct', Math.round(pct) + '%');
+        const sideBar = document.getElementById('sidebarMetaBar');
+        if (sideBar) sideBar.style.width = Math.round(pct) + '%';
+
+        const pendientesCount = state.cuotasHoy.filter(c => !c.pagado).length;
+        setEl('badgeCobrosHoy', String(pendientesCount));
+      }
+    };
+
+    // ==================== MÓDULO 5: COBRANZA ====================
+    window.JASM.cobranza = {
+      containerId: 'view-cobranza',
+      eventsBound: false,
+
+      template() {
+        return `
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" data-cobranza-filter="todas" id="subtab-todas" class="subtab-btn px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="scale" class="w-3.5 h-3.5"></i> Todas las cuotas
+            </button>
+            <button type="button" data-cobranza-filter="hoy" id="subtab-hoy" class="subtab-btn px-4 py-2 rounded-xl bg-[#0C1426] border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="calendar" class="w-3.5 h-3.5 text-emerald-400"></i> Cobradas Hoy
+            </button>
+            <button type="button" data-cobranza-filter="vencidas" id="subtab-vencidas" class="subtab-btn px-4 py-2 rounded-xl bg-[#0C1426] border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-rose-400"></i> Pendientes / Vencidas
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="glass-card rounded-2xl p-5 lg:col-span-2 space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 class="text-lg font-bold text-white">Cuotas Programadas Hoy</h2>
+                  <p class="text-xs text-slate-400">Registra abonos con un clic o envía recordatorio por WhatsApp</p>
+                </div>
+                <div class="relative">
+                  <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                  <input type="text" id="searchCobranza" placeholder="Buscar cliente..." class="pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-700/80 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 w-full sm:w-56">
+                </div>
+              </div>
+
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                      <th class="py-3 px-2">Cliente</th>
+                      <th class="py-3 px-2">Cuota</th>
+                      <th class="py-3 px-2">Mora</th>
+                      <th class="py-3 px-2">Total</th>
+                      <th class="py-3 px-2">Estatus</th>
+                      <th class="py-3 px-2 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="cobranzaTableBody" class="divide-y divide-slate-800/60 text-sm"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-5 flex flex-col justify-between space-y-5">
+              <div class="space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div>
+                    <span class="text-[11px] uppercase tracking-wider text-sky-400 font-semibold">Arqueo en Vivo</span>
+                    <h3 class="text-base font-bold text-white">Cuadre de Cobrador</h3>
+                  </div>
+                  <div class="w-9 h-9 rounded-full bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-sky-400">
+                    <i data-lucide="user-check" class="w-4 h-4"></i>
+                  </div>
+                </div>
+
+                <div class="space-y-2.5 text-sm">
+                  <div class="flex justify-between text-slate-400"><span>Cobrador asignado</span><span class="text-white font-medium">Luis Mendoza</span></div>
+                  <div class="flex justify-between text-slate-400"><span>Meta asignada hoy</span><span id="cuadreAsignado" class="text-white font-semibold">$0</span></div>
+                  <div class="flex justify-between text-slate-400"><span>Efectivo recaudado</span><span id="cuadreRecaudado" class="text-emerald-400 font-bold">$0</span></div>
+                  <div class="flex justify-between text-slate-400"><span>Por cobrar</span><span id="cuadrePendiente" class="text-sky-400 font-semibold">$0</span></div>
+                </div>
+              </div>
+
+              <div class="space-y-2.5 pt-4 border-t border-slate-800">
+                <button type="button" data-action="close-cuadre-dia" class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white text-xs font-bold shadow-lg shadow-emerald-600/20 transition flex items-center justify-center gap-2">
+                  <i data-lucide="check-circle-2" class="w-4 h-4"></i><span>Cerrar Cuadre del Día</span>
+                </button>
+                <button type="button" data-action="copy-summary" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-2">
+                  <i data-lucide="copy" class="w-4 h-4"></i><span>Copiar Reporte para WhatsApp</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      render() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+        container.innerHTML = this.template();
+        this.bindEvents();
+        this.refresh();
+        window.JASM.utils.refreshIcons();
+      },
+
+      bindEvents() {
+        if (this.eventsBound) return;
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        container.addEventListener('click', (e) => {
+          const filterBtn = e.target.closest('[data-cobranza-filter]');
+          if (filterBtn) {
+            this.setFilter(filterBtn.dataset.cobranzaFilter);
+            return;
+          }
+
+          const payBtn = e.target.closest('[data-register-payment]');
+          if (payBtn) {
+            this.registerInstallmentPayment(Number(payBtn.dataset.registerPayment));
+            return;
+          }
+
+          const actionBtn = e.target.closest('[data-action]');
+          if (!actionBtn) return;
+
+          if (actionBtn.dataset.action === 'close-cuadre-dia') {
+            window.JASM.utils.showToast('Cuadre de caja conciliado y guardado en historial.', 'success');
+          } else if (actionBtn.dataset.action === 'copy-summary') {
+            window.JASM.reportes.copySummaryToClipboard();
+          }
+        });
+
+        container.addEventListener('input', (e) => {
+          if (e.target.id === 'searchCobranza') {
+            this.renderTable();
+          }
+        });
+
+        this.eventsBound = true;
+      },
+
+      refresh() {
+        const { state } = window.JASM.db;
+        const { fmt } = window.JASM.utils;
+        const pendiente = Math.max(0, state.metaHoy - state.cobradoHoy);
+
+        const setEl = (id, text) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = text;
+        };
+        setEl('cuadreAsignado', fmt(state.metaHoy));
+        setEl('cuadreRecaudado', fmt(state.cobradoHoy));
+        setEl('cuadrePendiente', fmt(pendiente));
+
+        this.renderTable();
+      },
+
+      setFilter(filter) {
+        const { state } = window.JASM.db;
+        state.cobranzaFilter = filter;
+        ['todas', 'hoy', 'vencidas'].forEach(f => {
+          const btn = document.getElementById('subtab-' + f);
+          if (!btn) return;
+          btn.className = f === filter
+            ? 'subtab-btn px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 transition'
+            : 'subtab-btn px-4 py-2 rounded-xl bg-[#0C1426] border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition';
+        });
+        this.renderTable();
+      },
+
+      renderTable() {
+        const tbody = document.getElementById('cobranzaTableBody');
+        if (!tbody) return;
+
+        const { state } = window.JASM.db;
+        const { fmt, refreshIcons } = window.JASM.utils;
+        const query = (document.getElementById('searchCobranza')?.value || '').toLowerCase();
+        tbody.innerHTML = '';
+
+        const filtered = state.cuotasHoy.filter(c => {
+          const matchSearch = c.cliente.toLowerCase().includes(query);
+          if (!matchSearch) return false;
+          if (state.cobranzaFilter === 'hoy') return c.pagado;
+          if (state.cobranzaFilter === 'vencidas') return !c.pagado;
+          return true;
+        });
+
+        filtered.forEach(item => {
+          const total = item.cuota + item.mora;
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-800/40 transition';
+
+          const statusBadge = item.pagado
+            ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400">Cobrado</span>'
+            : `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-400">${item.atraso}</span>`;
+
+          const actionBtn = item.pagado
+            ? `<span class="text-xs text-slate-500 font-medium">Liquidado</span>`
+            : `<div class="flex items-center justify-end gap-1.5">
+                <button type="button" data-register-payment="${item.id}" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Cobrar</button>
+                <a href="https://wa.me/${item.tel}?text=${encodeURIComponent('Hola ' + item.cliente + ', le recordamos su cuota en JASM Microcréditos por ' + fmt(total))}" target="_blank" class="p-1.5 rounded-lg bg-slate-800 hover:bg-sky-600 text-sky-400 hover:text-white transition" title="Enviar WhatsApp">
+                  <i data-lucide="message-circle" class="w-4 h-4"></i>
+                </a>
+              </div>`;
+
+          tr.innerHTML = `
+            <td class="py-3 px-2"><div class="font-bold text-white text-xs">${item.cliente}</div><div class="text-[11px] text-slate-500">${item.frecuencia}</div></td>
+            <td class="py-3 px-2 text-xs text-slate-300">${fmt(item.cuota)}</td>
+            <td class="py-3 px-2 text-xs ${item.mora > 0 ? 'text-rose-400 font-semibold' : 'text-slate-500'}">${fmt(item.mora)}</td>
+            <td class="py-3 px-2 text-xs font-bold text-white">${fmt(total)}</td>
+            <td class="py-3 px-2">${statusBadge}</td>
+            <td class="py-3 px-2 text-right">${actionBtn}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+        refreshIcons();
+      },
+
+      registerInstallmentPayment(id) {
+        const { state } = window.JASM.db;
+        const { fmt, todayISO, showToast } = window.JASM.utils;
+
+        if (!state.cajaAbierta) {
+          showToast('Caja cerrada: Pide al Director abrir caja para registrar cobros.', 'error');
+          return;
+        }
+
+        const item = state.cuotasHoy.find(c => c.id === id);
+        if (!item || item.pagado) return;
+
+        const alreadyRegistered = state.pagosReportadosHoy.some(p => p.cuotaId === id);
+        if (alreadyRegistered) {
+          showToast('Este pago ya fue registrado previamente (duplicado bloqueado).', 'error');
+          return;
+        }
+
+        const total = item.cuota + item.mora;
+        const baseCuota = item.cuota;
+        const capitalParte = Math.round(baseCuota * 0.8);
+        const interesParte = baseCuota - capitalParte;
+        const moraParte = item.mora || 0;
+        const cobradorAsignado = item.cobrador || 'Luis Mendoza';
+        const autoConfirm = state.userRole === 'Director' || state.userRole === 'Gerente';
+
+        item.pagado = true;
+        item.atraso = autoConfirm ? 'Cobrado' : 'Reportado (Pendiente confirmar)';
+
+        if (autoConfirm) {
+          state.interesesCobrados += interesParte + moraParte;
+          if (moraParte > 0) state.moraTotal = Math.max(0, state.moraTotal - moraParte);
+        }
+
+        const now = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+        state.pagosReportadosHoy.unshift({
+          id: Date.now(),
+          cuotaId: id,
+          fecha: todayISO(),
+          hora: now,
+          cliente: item.cliente,
+          cobrador: cobradorAsignado,
+          capital: capitalParte,
+          interes: interesParte,
+          mora: moraParte,
+          cargos: 0,
+          descuento: 0,
+          total,
+          confirmado: autoConfirm,
+          tel: item.tel,
+          direccion: 'Ruta Centro · Registrado en campo',
+          aval: 'Garantía verificada',
+          montoCredito: item.cuota * 10,
+          saldoRestante: Math.max(0, item.cuota * 5),
+          score: '820 pts (Verde)'
+        });
+
+        state.movimientosCaja.unshift({
+          hora: now,
+          concepto: `${autoConfirm ? 'Cobro confirmado' : 'Cobro reportado (por confirmar)'}: ${item.cliente} (Cobrador: ${cobradorAsignado})`,
+          tipo: autoConfirm ? 'Ingreso' : 'Reportado',
+          monto: total
+        });
+
+        window.JASM.app.refreshAll();
+        if (autoConfirm) {
+          showToast(`Pago confirmado de ${fmt(total)} registrado para ${item.cliente}.`, 'success');
+        } else {
+          showToast(`Pago reportado por ${fmt(total)}. Pendiente de confirmar en Caja para sumar al efectivo.`, 'info');
+        }
+      },
+
+      sendBulkWhatsAppReminder() {
+        const { state } = window.JASM.db;
+        const { showToast } = window.JASM.utils;
+        const pendientes = state.cuotasHoy.filter(c => !c.pagado).length;
+        showToast(`Plantilla lista para enviar recordatorio a ${pendientes} clientes pendientes de hoy.`, 'info');
+      }
+    };
+
+    // ==================== MÓDULO 6: CLIENTES ====================
+    window.JASM.clientes = {
+      containerId: 'view-clientes',
+      eventsBound: false,
+
+      template() {
+        return `
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 class="text-lg font-bold text-white">Cartera Activa, Score Inteligente y Clientes</h2>
+                <p class="text-xs text-slate-400">Evaluación crediticia de 4 niveles (Verde, Amarillo, Naranja, Rojo), saldos y hojas de amortización</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" data-action="open-portal" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-400 border border-sky-500/25 text-xs font-semibold flex items-center gap-1.5">
+                  <i data-lucide="share-2" class="w-3.5 h-3.5"></i> Enlace Portal Clientes
+                </button>
+                <button type="button" data-action="open-new-loan" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5">
+                  <i data-lucide="plus" class="w-4 h-4"></i> Originar Crédito
+                </button>
+              </div>
+            </div>
+
+            <div id="clientesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-base font-bold text-white">Portafolios de Inversionistas</h3>
+                <p class="text-xs text-slate-400">Fondeo de capital, rendimiento pactado y colocación por socio</p>
+              </div>
+              <span class="text-xs text-sky-400 font-semibold">3 Fondos Activos</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+                <div class="flex items-center justify-between"><div class="flex items-center gap-2"><i data-lucide="users" class="w-4 h-4 text-sky-400"></i><span class="font-bold text-sm text-white">Inversionista A</span></div><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-xs font-bold">18% anual</span></div>
+                <div class="grid grid-cols-3 gap-2 text-xs"><div><span class="text-slate-500 block">Capital</span><span class="font-bold text-white">$500,000</span></div><div><span class="text-slate-500 block">En cartera</span><span class="font-bold text-sky-400">$423,600</span></div><div class="text-right"><span class="text-slate-500 block">Créditos</span><span class="font-bold text-white">18</span></div></div>
+              </div>
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+                <div class="flex items-center justify-between"><div class="flex items-center gap-2"><i data-lucide="users" class="w-4 h-4 text-sky-400"></i><span class="font-bold text-sm text-white">Inversionista B</span></div><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-xs font-bold">16% anual</span></div>
+                <div class="grid grid-cols-3 gap-2 text-xs"><div><span class="text-slate-500 block">Capital</span><span class="font-bold text-white">$300,000</span></div><div><span class="text-slate-500 block">En cartera</span><span class="font-bold text-sky-400">$256,800</span></div><div class="text-right"><span class="text-slate-500 block">Créditos</span><span class="font-bold text-white">12</span></div></div>
+              </div>
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+                <div class="flex items-center justify-between"><div class="flex items-center gap-2"><i data-lucide="users" class="w-4 h-4 text-sky-400"></i><span class="font-bold text-sm text-white">Inversionista C</span></div><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-xs font-bold">20% anual</span></div>
+                <div class="grid grid-cols-3 gap-2 text-xs"><div><span class="text-slate-500 block">Capital</span><span class="font-bold text-white">$200,000</span></div><div><span class="text-slate-500 block">En cartera</span><span class="font-bold text-sky-400">$156,500</span></div><div class="text-right"><span class="text-slate-500 block">Créditos</span><span class="font-bold text-white">8</span></div></div>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      render() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+        container.innerHTML = this.template();
+        this.bindEvents();
+        this.refresh();
+        window.JASM.utils.refreshIcons();
+      },
+
+      bindEvents() {
+        if (this.eventsBound) return;
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        container.addEventListener('click', (e) => {
+          const stmtBtn = e.target.closest('[data-open-statement]');
+          if (stmtBtn) {
+            window.JASM.modals.openLoanStatement(stmtBtn.dataset.openStatement);
+            return;
+          }
+
+          const actionBtn = e.target.closest('[data-action]');
+          if (!actionBtn) return;
+
+          if (actionBtn.dataset.action === 'open-portal') window.JASM.modals.open('portalLinkModal');
+          if (actionBtn.dataset.action === 'open-new-loan') window.JASM.modals.openNewLoan();
+        });
+
+        this.eventsBound = true;
+      },
+
+      refresh() {
+        const grid = document.getElementById('clientesGrid');
+        if (!grid) return;
+
+        const { state } = window.JASM.db;
+        const { fmt, refreshIcons } = window.JASM.utils;
+        grid.innerHTML = '';
+
+        const scoreStyles = {
+          Verde: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+          Amarillo: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/30',
+          Naranja: 'bg-orange-500/15 text-orange-400 border-orange-500/30',
+          Rojo: 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+        };
+
+        state.clientes.forEach(c => {
+          const badgeStyle = scoreStyles[c.scoreColor] || scoreStyles.Verde;
+          const card = document.createElement('div');
+          card.className = 'p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3 flex flex-col justify-between';
+          card.innerHTML = `
+            <div class="space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <h4 class="font-bold text-sm text-white">${c.nombre}</h4>
+                  <span class="text-[11px] text-slate-400">Frecuencia ${c.frecuencia} · ${c.codigoRef || 'JASM'}</span>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${badgeStyle}">
+                  Score ${c.score || 850} · ${c.scoreColor || 'Verde'}
+                </span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs pt-1">
+                <div><span class="text-slate-500 block">Préstamo</span><span class="font-bold text-white">${fmt(c.monto)}</span></div>
+                <div class="text-right"><span class="text-slate-500 block">Saldo pendiente</span><span class="font-bold text-sky-400">${fmt(c.saldo)}</span></div>
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-[11px] text-slate-400"><span>Avance de pago</span><span>${c.avance}%</span></div>
+                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full" style="width: ${c.avance}%"></div>
+                </div>
+              </div>
+            </div>
+            <div class="pt-2 border-t border-slate-800/80 flex justify-end">
+              <button type="button" data-open-statement="${c.nombre}" class="w-full py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-blue-600/25 text-sky-400 hover:text-white border border-sky-500/20 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+                <span>Detalle / Amortización PDF</span>
+              </button>
+            </div>
+          `;
+          grid.appendChild(card);
+        });
+        refreshIcons();
+      },
+
+      openDetailFromPayment(paymentId) {
+        const { state } = window.JASM.db;
+        const { fmt, refreshIcons } = window.JASM.utils;
+        const p = state.pagosReportadosHoy.find(item => item.id === Number(paymentId));
+        if (!p) return;
+
+        const initials = p.cliente.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase();
+        document.getElementById('cdInitials').textContent = initials;
+        document.getElementById('cdNombre').textContent = p.cliente;
+        document.getElementById('cdCobrador').textContent = `Reportado por: ${p.cobrador} (${p.hora})`;
+        document.getElementById('cdTel').textContent = p.tel;
+        document.getElementById('cdScore').textContent = p.score;
+        document.getElementById('cdMonto').textContent = fmt(p.montoCredito);
+        document.getElementById('cdSaldo').textContent = fmt(p.saldoRestante);
+        document.getElementById('cdDireccion').textContent = p.direccion;
+        document.getElementById('cdAval').textContent = p.aval;
+        document.getElementById('cdUltimoPago').textContent = `${fmt(p.total)} (Cap ${fmt(p.capital)} + Int ${fmt(p.interes)})`;
+
+        const stmtBtn = document.getElementById('cdOpenStatementBtn');
+        if (stmtBtn) {
+          stmtBtn.onclick = () => {
+            window.JASM.modals.close('clientDetailModal');
+            window.JASM.modals.openLoanStatement(p.cliente);
+          };
+        }
+
+        document.getElementById('clientDetailModal').classList.remove('hidden');
+        refreshIcons();
+      }
+    };
+
+    // ==================== MÓDULO 7: BALANCES (CORTE MENSUAL, ROI Y CONTEOS) ====================
+    window.JASM.balances = {
+      containerId: 'view-balances',
+      eventsBound: false,
+
+      getMonthStartISO() {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        return `${yyyy}-${mm}-01`;
+      },
+
+      formatDMY(isoStr) {
+        if (!isoStr || !isoStr.includes('-')) return isoStr;
+        const [y, m, d] = isoStr.split('-');
+        return `${d}-${m}-${y}`;
+      },
+
+      template() {
+        const { todayISO } = window.JASM.utils;
+        const hoy = todayISO();
+        const inicioMes = this.getMonthStartISO();
+
+        return `
+          <div class="glass-card rounded-2xl p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-base font-bold text-white">Balances Financieros</h2>
+                <span id="balPeriodoBadge" class="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/25">
+                  Corte Mensual: del ${this.formatDMY(inicioMes)} al ${this.formatDMY(hoy)}
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 no-print">
+                <button type="button" data-action="reset-bal-month" class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-sky-300 border border-sky-500/30 text-[11px] font-semibold flex items-center gap-1 transition" title="Corte del 1ro del mes al día de hoy">
+                  <i data-lucide="calendar-range" class="w-3.5 h-3.5"></i><span>Mes Actual</span>
+                </button>
+                <button type="button" data-action="reset-bal-today" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-semibold flex items-center gap-1 transition" title="Ver solo el día de hoy">
+                  <i data-lucide="calendar-check" class="w-3.5 h-3.5"></i><span>Hoy</span>
+                </button>
+                <button type="button" data-action="export-balances-excel" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 transition">
+                  <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Excel</span>
+                </button>
+                <button type="button" data-action="export-balances-pdf" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold flex items-center gap-1 transition">
+                  <i data-lucide="file-text" class="w-3.5 h-3.5"></i><span>PDF</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Barra compacta: Fecha Inicio (izquierda) · Cobrador / Cliente / Estado (centro) · Fecha Final (derecha) -->
+            <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800/90 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2 no-print">
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="text-[11px] font-medium text-slate-400 whitespace-nowrap">Inicio:</span>
+                <input type="date" id="balFilterFrom" value="${inicioMes}" class="bal-filter px-2 py-1 rounded-lg bg-slate-950 border border-slate-700/80 text-xs text-white focus:outline-none focus:border-sky-500">
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 flex-1">
+                <select id="balFilterCobrador" aria-label="Cobrador" class="bal-filter w-full px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700/80 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <option value="TODOS">Cobrador: Todos</option>
+                  <option value="Luis Mendoza">Cobrador: Luis Mendoza</option>
+                  <option value="Carlos Ruiz">Cobrador: Carlos Ruiz</option>
+                </select>
+                <select id="balFilterCliente" aria-label="Cliente" class="bal-filter w-full px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700/80 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <option value="TODOS">Cliente: Todos</option>
+                </select>
+                <select id="balFilterEstado" aria-label="Estado del préstamo" class="bal-filter w-full px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700/80 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <option value="TODOS">Préstamo: Todos</option>
+                  <option value="Al día">Préstamo: Al día</option>
+                  <option value="Mora leve">Préstamo: Mora leve</option>
+                  <option value="Liquidado">Préstamo: Liquidado</option>
+                </select>
+              </div>
+
+              <div class="flex items-center justify-between lg:justify-end gap-1.5 shrink-0">
+                <span class="text-[11px] font-medium text-slate-400 whitespace-nowrap">Final:</span>
+                <input type="date" id="balFilterTo" value="${hoy}" class="bal-filter px-2 py-1 rounded-lg bg-slate-950 border border-slate-700/80 text-xs text-white focus:outline-none focus:border-sky-500">
+              </div>
+            </div>
+          </div>
+
+          <!-- 1. BALANCE DEL PERIODO: GANANCIA - GASTOS, ROI Y OPERACIÓN -->
+          <div class="glass-card rounded-2xl p-5 border border-emerald-500/20 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-base font-bold text-white">1. Balance del Periodo (Ganancia - Gastos y ROI)</h3>
+                <p class="text-xs text-slate-400">Resultado financiero neto, retorno sobre capital colocado y volumen de operaciones en el corte</p>
+              </div>
+              <button type="button" data-action="open-expense" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-500/25 text-xs font-semibold flex items-center gap-1.5 no-print">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Registrar Gasto
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="p-4 rounded-xl bg-gradient-to-br from-emerald-950/50 to-slate-900 border border-emerald-500/30 flex items-center justify-between gap-3">
+                <div>
+                  <span class="text-xs font-semibold uppercase tracking-wider text-emerald-400 block">Balance Neto (Ganancia - Gastos)</span>
+                  <span id="balPeriodoGananciaNeta" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-1 block">$0</span>
+                  <span id="balFormulaGananciaDetalle" class="text-[11px] text-slate-400 block mt-1">Ganancia bruta $0 - Gastos $0</span>
+                </div>
+                <div class="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                  <i data-lucide="trending-up" class="w-6 h-6"></i>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-xl bg-gradient-to-br from-blue-950/60 to-slate-900 border border-sky-500/30 flex items-center justify-between gap-3">
+                <div>
+                  <span class="text-xs font-semibold uppercase tracking-wider text-sky-400 block">ROI del Periodo</span>
+                  <span id="balPeriodoROI" class="text-2xl sm:text-3xl font-extrabold text-sky-400 tracking-tight mt-1 block">0.0%</span>
+                  <span id="balFormulaROIDetalle" class="text-[11px] text-slate-400 block mt-1">Retorno neto sobre capital colocado en el periodo</span>
+                </div>
+                <div class="w-11 h-11 rounded-2xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
+                  <i data-lucide="percent" class="w-6 h-6"></i>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-medium text-slate-400">Cobrado en Total</span>
+                  <span id="balCountAbonos" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">0 abonos</span>
+                </div>
+                <span id="balPeriodoCobros" class="text-xl font-extrabold text-emerald-400 block">$0</span>
+                <span id="balCobrosSubdetalle" class="text-[11px] text-slate-400 block">Capital $0 · Ganancia/Int. $0</span>
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-medium text-slate-400">Prestado en el Periodo</span>
+                  <span id="balCountPrestamos" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/15 text-sky-400 border border-sky-500/25">0 préstamos</span>
+                </div>
+                <span id="balPeriodoPrestamos" class="text-xl font-extrabold text-sky-400 block">$0</span>
+                <span id="balPrestamosSubdetalle" class="text-[11px] text-slate-400 block">Interés programado: $0</span>
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-medium text-slate-400">Gastos Registrados</span>
+                  <span id="balCountGastos" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/25">0 gastos</span>
+                </div>
+                <span id="balPeriodoGastos" class="text-xl font-extrabold text-rose-400 block">$0</span>
+                <span class="text-[11px] text-slate-400 block">Operativos y retiros autorizados</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. RESUMEN DE CARTERA & 3. DESEMBOLSOS -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="glass-card rounded-2xl p-5 space-y-4">
+              <div><h3 class="text-base font-bold text-white">2. Resumen de Cartera</h3><p class="text-xs text-slate-400">Estado actual de saldos activos y recuperación</p></div>
+              <div class="grid grid-cols-2 gap-3">
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Capital Pendiente</span><span id="balCarteraCapitalPendiente" class="text-lg font-extrabold text-white">$0</span></div>
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Clientes Activos</span><span id="balCarteraClientesActivos" class="text-lg font-extrabold text-sky-400">0</span></div>
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Mora Acumulada</span><span id="balCarteraMora" class="text-lg font-extrabold text-rose-400">$0</span></div>
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Índice de Recuperación</span><span id="balCarteraRecuperacion" class="text-lg font-extrabold text-emerald-400">0%</span></div>
+              </div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-5 space-y-4">
+              <div><h3 class="text-base font-bold text-white">3. Desembolsos del Periodo</h3><p class="text-xs text-slate-400">Separación entre capital entregado e intereses programados (no realizados)</p></div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Capital Entregado</span><span id="balDesembolsoCapital" class="text-lg font-extrabold text-white">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Salida real de caja</span></div>
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Intereses Programados</span><span id="balDesembolsoInteresProg" class="text-lg font-extrabold text-amber-400">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Ingreso futuro (no cobrado)</span></div>
+                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Total Contratado</span><span id="balDesembolsoTotal" class="text-lg font-extrabold text-sky-400">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Capital + Interés pactado</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. RECAUDACIÓN DETALLADA -->
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div><h3 class="text-base font-bold text-white">4. Desglose de Recaudación</h3><p class="text-xs text-slate-400">Separación contable de cobros confirmados: Capital, Intereses, Mora, Cargos y Descuentos</p></div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Capital Recuperado</span><span id="balRecCapital" class="text-lg font-extrabold text-white">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Retorno de inversión</span></div>
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Intereses Cobrados</span><span id="balRecInteres" class="text-lg font-extrabold text-emerald-400">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Ingreso realizado</span></div>
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Mora Cobrada</span><span id="balRecMora" class="text-lg font-extrabold text-sky-400">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Penalización cobrada</span></div>
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Cargos / Comisiones</span><span id="balRecCargos" class="text-lg font-extrabold text-indigo-400">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Apertura / gestión</span></div>
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-rose-500/20"><span class="text-xs text-slate-400 block">Descuentos Otorgados</span><span id="balRecDescuentos" class="text-lg font-extrabold text-rose-400">$0</span><span class="text-[11px] text-slate-500 block mt-0.5">Bonificaciones aplicadas</span></div>
+            </div>
+          </div>
+
+          <!-- 5. PROMEDIOS DIARIOS -->
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <div><h3 class="text-base font-bold text-white">5. Promedios Diarios del Periodo</h3><p class="text-xs text-slate-400">Calculados por días trabajados en el corte (<span id="balDiasTrabajadosLabel" class="text-sky-400 font-semibold">7 días</span>)</p></div>
+              <div class="flex items-center gap-1.5 no-print"><label class="text-[11px] text-slate-400">Días:</label><input type="number" id="balDiasTrabajadosInput" min="1" value="7" class="bal-filter w-16 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white text-center"></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Préstamos / Día</span><span id="balPromPrestamos" class="text-lg font-extrabold text-sky-400">$0</span></div>
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Cobros / Día</span><span id="balPromCobros" class="text-lg font-extrabold text-emerald-400">$0</span></div>
+              <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800"><span class="text-xs text-slate-400 block">Gastos / Día</span><span id="balPromGastos" class="text-lg font-extrabold text-rose-400">$0</span></div>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <div><h3 class="text-base font-bold text-white">Detalle Contable del Periodo Filtrado</h3><p class="text-xs text-slate-400">Movimientos auditados que integran el balance mensual</p></div>
+              <span id="balDetalleCount" class="text-xs text-sky-400 font-semibold">0 registros</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse" id="balancesExportTable">
+                <thead>
+                  <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                    <th class="py-2.5 px-3">Fecha / Hora</th><th class="py-2.5 px-3">Categoría</th><th class="py-2.5 px-3">Cliente / Concepto</th><th class="py-2.5 px-3">Cobrador</th><th class="py-2.5 px-3">Capital</th><th class="py-2.5 px-3">Interés</th><th class="py-2.5 px-3">Mora / Cargos</th><th class="py-2.5 px-3">Descuento</th><th class="py-2.5 px-3">Estatus</th><th class="py-2.5 px-3 text-right">Monto Neto</th>
+                  </tr>
+                </thead>
+                <tbody id="balancesDetalleBody" class="divide-y divide-slate-800/60 text-xs"></tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      },
+
+      render() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+        container.innerHTML = this.template();
+        this.bindEvents();
+        this.refresh();
+        window.JASM.utils.refreshIcons();
+      },
+
+      bindEvents() {
+        if (this.eventsBound) return;
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        container.addEventListener('click', (e) => {
+          const actionBtn = e.target.closest('[data-action]');
+          if (!actionBtn) return;
+
+          const action = actionBtn.dataset.action;
+          if (action === 'reset-bal-month') {
+            const hoy = window.JASM.utils.todayISO();
+            const inicioMes = this.getMonthStartISO();
+            const fromEl = document.getElementById('balFilterFrom');
+            const toEl = document.getElementById('balFilterTo');
+            if (fromEl) fromEl.value = inicioMes;
+            if (toEl) toEl.value = hoy;
+            this.calculateAndDraw();
+            window.JASM.utils.showToast(`Corte mensual aplicado: del ${this.formatDMY(inicioMes)} al ${this.formatDMY(hoy)}.`, 'info');
+          }
+          if (action === 'reset-bal-today') {
+            const hoy = window.JASM.utils.todayISO();
+            const fromEl = document.getElementById('balFilterFrom');
+            const toEl = document.getElementById('balFilterTo');
+            if (fromEl) fromEl.value = hoy;
+            if (toEl) toEl.value = hoy;
+            this.calculateAndDraw();
+            window.JASM.utils.showToast('Mostrando balance exacto del día de hoy.', 'info');
+          }
+          if (action === 'export-balances-excel') window.JASM.reportes.exportBalancesExcel();
+          if (action === 'export-balances-pdf') window.JASM.reportes.exportBalancesPDF();
+          if (action === 'open-expense') window.JASM.modals.open('expenseModal');
+        });
+
+        container.addEventListener('input', (e) => {
+          if (e.target.classList.contains('bal-filter')) this.calculateAndDraw();
+        });
+
+        container.addEventListener('change', (e) => {
+          if (e.target.classList.contains('bal-filter')) this.calculateAndDraw();
+        });
+
+        this.eventsBound = true;
+      },
+
+      refresh() {
+        this.populateFilters();
+        this.calculateAndDraw();
+      },
+
+      populateFilters() {
+        const selCliente = document.getElementById('balFilterCliente');
+        if (!selCliente) return;
+
+        const { state } = window.JASM.db;
+        const currentVal = selCliente.value;
+        const names = new Set([
+          ...state.clientes.map(c => c.nombre),
+          ...state.pagosReportadosHoy.map(p => p.cliente),
+          ...state.desembolsosRegistro.map(d => d.cliente)
+        ]);
+
+        selCliente.innerHTML = '<option value="TODOS">Cliente: Todos</option>';
+        names.forEach(name => {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          selCliente.appendChild(opt);
+        });
+        if ([...names, 'TODOS'].includes(currentVal)) selCliente.value = currentVal;
+      },
+
+      calculateAndDraw() {
+        const { state } = window.JASM.db;
+        const { fmt, todayISO } = window.JASM.utils;
+
+        const hoy = todayISO();
+        const inicioMes = this.getMonthStartISO();
+        const from = document.getElementById('balFilterFrom')?.value || inicioMes;
+        const to = document.getElementById('balFilterTo')?.value || hoy;
+        const fCliente = document.getElementById('balFilterCliente')?.value || 'TODOS';
+        const fCobrador = document.getElementById('balFilterCobrador')?.value || 'TODOS';
+        const fEstado = document.getElementById('balFilterEstado')?.value || 'TODOS';
+
+        const badgeEl = document.getElementById('balPeriodoBadge');
+        if (badgeEl) {
+          if (from === inicioMes && to === hoy) {
+            badgeEl.textContent = `Corte Mensual: del ${this.formatDMY(from)} al ${this.formatDMY(to)}`;
+          } else if (from === to) {
+            badgeEl.textContent = `Día exacto: ${this.formatDMY(from)}`;
+          } else {
+            badgeEl.textContent = `Del ${this.formatDMY(from)} al ${this.formatDMY(to)}`;
+          }
+        }
+
+        const inDateRange = (fecha) => {
+          if (!fecha) return true;
+          if (from && fecha < from) return false;
+          if (to && fecha > to) return false;
+          return true;
+        };
+
+        const clientStatusMap = {};
+        state.clientes.forEach(c => { clientStatusMap[c.nombre] = c.estado; });
+
+        const pagosFiltrados = state.pagosReportadosHoy.filter(p => {
+          if (!p.confirmado) return false;
+          if (!inDateRange(p.fecha)) return false;
+          if (fCliente !== 'TODOS' && p.cliente !== fCliente) return false;
+          if (fCobrador !== 'TODOS' && p.cobrador !== fCobrador) return false;
+          const est = clientStatusMap[p.cliente] || 'Al día';
+          if (fEstado !== 'TODOS' && est !== fEstado) return false;
+          return true;
+        });
+
+        const desembolsosFiltrados = state.desembolsosRegistro.filter(d => {
+          if (!inDateRange(d.fecha)) return false;
+          if (fCliente !== 'TODOS' && d.cliente !== fCliente) return false;
+          if (fCobrador !== 'TODOS' && d.cobrador !== fCobrador) return false;
+          const est = clientStatusMap[d.cliente] || d.estado || 'Al día';
+          if (fEstado !== 'TODOS' && est !== fEstado) return false;
+          return true;
+        });
+
+        const gastosFiltrados = state.gastosRegistro.filter(g => {
+          if (!inDateRange(g.fecha)) return false;
+          if (fCobrador !== 'TODOS' && g.cobrador !== fCobrador) return false;
+          return true;
+        });
+
+        const clientesFiltrados = state.clientes.filter(c => {
+          if (fCliente !== 'TODOS' && c.nombre !== fCliente) return false;
+          if (fCobrador !== 'TODOS' && c.cobrador !== fCobrador) return false;
+          if (fEstado !== 'TODOS' && c.estado !== fEstado) return false;
+          return true;
+        });
+
+        const numAbonos = pagosFiltrados.length;
+        const numPrestamos = desembolsosFiltrados.length;
+        const numGastos = gastosFiltrados.length;
+
+        const recCapital = pagosFiltrados.reduce((a, p) => a + Number(p.capital || 0), 0);
+        const recInteres = pagosFiltrados.reduce((a, p) => a + Number(p.interes || 0), 0);
+        const recMora = pagosFiltrados.reduce((a, p) => a + Number(p.mora || 0), 0);
+        const recCargos = pagosFiltrados.reduce((a, p) => a + Number(p.cargos || 0), 0);
+        const recDescuentos = pagosFiltrados.reduce((a, p) => a + Number(p.descuento || 0), 0);
+        const cobrosConfirmadosTotal = pagosFiltrados.reduce((a, p) => a + Number(p.total || 0), 0);
+
+        const desCapital = desembolsosFiltrados.reduce((a, d) => a + Number(d.capital || 0), 0);
+        const desInteresProg = desembolsosFiltrados.reduce((a, d) => a + Number(d.interesProgramado || 0), 0);
+        const desTotal = desCapital + desInteresProg;
+
+        const gastosTotal = gastosFiltrados.reduce((a, g) => a + Number(g.monto || 0), 0);
+        const gananciaBruta = recInteres + recMora + recCargos - recDescuentos;
+        const gananciaNeta = gananciaBruta - gastosTotal;
+
+        const baseInversionROI = desCapital > 0 ? desCapital : recCapital;
+        const roiPeriodoPct = baseInversionROI > 0 ? ((gananciaNeta / baseInversionROI) * 100) : 0;
+
+        const capitalPendiente = clientesFiltrados.reduce((a, c) => a + Number(c.saldo || 0), 0);
+        const clientesActivosCount = clientesFiltrados.filter(c => c.saldo > 0).length;
+        const moraCartera = fCliente === 'TODOS' && fCobrador === 'TODOS' && fEstado === 'TODOS'
+          ? state.moraTotal
+          : clientesFiltrados.filter(c => c.estado !== 'Al día').reduce((a, c) => a + Math.round(c.saldo * 0.1), 0);
+        const montoOriginalFiltrado = clientesFiltrados.reduce((a, c) => a + Number(c.monto || 0), 0);
+        const recuperacionPct = montoOriginalFiltrado > 0
+          ? Math.min(100, Math.max(0, ((montoOriginalFiltrado - capitalPendiente) / montoOriginalFiltrado) * 100))
+          : 0;
+
+        const diasInput = document.getElementById('balDiasTrabajadosInput');
+        if (diasInput && document.activeElement !== diasInput && from && to && to >= from) {
+          const diffMs = new Date(to + 'T00:00:00') - new Date(from + 'T00:00:00');
+          const calcDays = Math.max(1, Math.round(diffMs / 86400000) + 1);
+          diasInput.value = calcDays;
+        }
+        const diasTrabajados = Math.max(1, parseInt(diasInput?.value || '1', 10));
+        const diasLabel = document.getElementById('balDiasTrabajadosLabel');
+        if (diasLabel) diasLabel.textContent = `${diasTrabajados} ${diasTrabajados === 1 ? 'día' : 'días'}`;
+
+        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+
+        setTxt('balPeriodoGananciaNeta', fmt(gananciaNeta));
+        setTxt('balFormulaGananciaDetalle', `Ganancia bruta ${fmt(gananciaBruta)} - Gastos ${fmt(gastosTotal)}`);
+        setTxt('balPeriodoROI', roiPeriodoPct.toFixed(1) + '%');
+        setTxt('balFormulaROIDetalle', `Neto ${fmt(gananciaNeta)} ÷ Capital ${fmt(baseInversionROI)}`);
+
+        setTxt('balPeriodoCobros', fmt(cobrosConfirmadosTotal));
+        setTxt('balCountAbonos', `${numAbonos} ${numAbonos === 1 ? 'abono' : 'abonos'}`);
+        setTxt('balCobrosSubdetalle', `Capital ${fmt(recCapital)} · Ganancia/Int. ${fmt(gananciaBruta)}`);
+
+        setTxt('balPeriodoPrestamos', fmt(desCapital));
+        setTxt('balCountPrestamos', `${numPrestamos} ${numPrestamos === 1 ? 'préstamo' : 'préstamos'}`);
+        setTxt('balPrestamosSubdetalle', `Interés programado: ${fmt(desInteresProg)}`);
+
+        setTxt('balPeriodoGastos', fmt(gastosTotal));
+        setTxt('balCountGastos', `${numGastos} ${numGastos === 1 ? 'gasto' : 'gastos'}`);
+
+        setTxt('balCarteraCapitalPendiente', fmt(capitalPendiente));
+        setTxt('balCarteraClientesActivos', String(clientesActivosCount));
+        setTxt('balCarteraMora', fmt(moraCartera));
+        setTxt('balCarteraRecuperacion', recuperacionPct.toFixed(1) + '%');
+
+        setTxt('balDesembolsoCapital', fmt(desCapital));
+        setTxt('balDesembolsoInteresProg', fmt(desInteresProg));
+        setTxt('balDesembolsoTotal', fmt(desTotal));
+
+        setTxt('balRecCapital', fmt(recCapital));
+        setTxt('balRecInteres', fmt(recInteres));
+        setTxt('balRecMora', fmt(recMora));
+        setTxt('balRecCargos', fmt(recCargos));
+        setTxt('balRecDescuentos', fmt(recDescuentos));
+
+        setTxt('balPromPrestamos', fmt(desCapital / diasTrabajados));
+        setTxt('balPromCobros', fmt(cobrosConfirmadosTotal / diasTrabajados));
+        setTxt('balPromGastos', fmt(gastosTotal / diasTrabajados));
+
+        const tbody = document.getElementById('balancesDetalleBody');
+        if (!tbody) return;
+        tbody.innerHTML = '';
+
+        const rows = [
+          ...pagosFiltrados.map(p => ({
+            fecha: `${p.fecha} ${p.hora}`, categoria: 'Recaudación (Abono)', concepto: p.cliente, cobrador: p.cobrador,
+            capital: fmt(p.capital), interes: fmt(p.interes), moraCargos: fmt((p.mora || 0) + (p.cargos || 0)),
+            descuento: fmt(p.descuento || 0), estatus: 'Confirmado', monto: '+' + fmt(p.total), color: 'text-emerald-400'
+          })),
+          ...desembolsosFiltrados.map(d => ({
+            fecha: `${d.fecha} ${d.hora}`, categoria: 'Desembolso (Préstamo)', concepto: d.cliente, cobrador: d.cobrador,
+            capital: fmt(d.capital), interes: fmt(d.interesProgramado) + ' (Prog.)', moraCargos: '$0',
+            descuento: '$0', estatus: d.estado || 'Activo', monto: '-' + fmt(d.capital), color: 'text-sky-400'
+          })),
+          ...gastosFiltrados.map(g => ({
+            fecha: `${g.fecha} ${g.hora}`, categoria: g.tipo, concepto: g.concepto, cobrador: g.cobrador,
+            capital: '$0', interes: '$0', moraCargos: '$0', descuento: '$0', estatus: 'Autorizado',
+            monto: '-' + fmt(g.monto), color: 'text-rose-400'
+          }))
+        ];
+
+        setTxt('balDetalleCount', `${rows.length} registros`);
+        rows.forEach(r => {
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-800/30';
+          tr.innerHTML = `
+            <td class="py-2.5 px-3 text-slate-400">${r.fecha}</td>
+            <td class="py-2.5 px-3 font-semibold text-white">${r.categoria}</td>
+            <td class="py-2.5 px-3 text-slate-200">${r.concepto}</td>
+            <td class="py-2.5 px-3 text-slate-300">${r.cobrador}</td>
+            <td class="py-2.5 px-3 text-slate-200">${r.capital}</td>
+            <td class="py-2.5 px-3 text-emerald-400">${r.interes}</td>
+            <td class="py-2.5 px-3 text-slate-300">${r.moraCargos}</td>
+            <td class="py-2.5 px-3 text-rose-400">${r.descuento}</td>
+            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">${r.estatus}</span></td>
+            <td class="py-2.5 px-3 text-right font-bold ${r.color}">${r.monto}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
+    };
+
+    // ==================== MÓDULO 8: CAJA Y CORTES ====================
+    window.JASM.caja = {
+      containerId: 'view-caja',
+      eventsBound: false,
+
+      template() {
+        return `
+          <div class="glass-card rounded-2xl p-5 border border-sky-500/20 space-y-4">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div class="flex items-start gap-3.5">
+                <div id="cajaStatusIconBox" class="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                  <i data-lucide="unlock" class="w-6 h-6"></i>
+                </div>
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="text-lg font-bold text-white">Control de Bóveda y Resumen Detallado de Caja</h2>
+                    <span id="cajaBadgeEstado" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">ABIERTA PARA OPERACIÓN</span>
+                  </div>
+                  <p id="cajaHorarioSubtext" class="text-xs text-slate-400 mt-1">Programación automática: <strong class="text-slate-200">Apertura 08:00 AM</strong> · <strong class="text-slate-200">Corte y Cierre 10:00 PM</strong> diario.</p>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2.5 no-print">
+                <button type="button" id="btnToggleCajaDirector" data-action="toggle-caja-director" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg transition flex items-center gap-2">
+                  <i data-lucide="lock" class="w-4 h-4"></i><span id="btnToggleCajaText">Cerrar Caja y Ejecutar Corte (Director)</span>
+                </button>
+                <button type="button" data-action="reset-caja-schedule" class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition flex items-center gap-1.5">
+                  <i data-lucide="clock" class="w-3.5 h-3.5 text-sky-400"></i><span>Modo Automático</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+              <div class="p-4 rounded-xl bg-slate-900/95 border border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between"><span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Bóveda / Efectivo</span><i data-lucide="landmark" class="w-4 h-4 text-sky-400"></i></div>
+                <div class="flex justify-between items-baseline"><span class="text-xs text-slate-400">Saldo Inicial en Caja:</span><span id="cajaSaldoInicial" class="text-sm font-bold text-white">$0</span></div>
+                <div class="flex justify-between items-baseline border-t border-slate-800 pt-2"><span class="text-xs font-medium text-slate-300">Saldo Actual en Caja:</span><span id="cajaSaldoHeader" class="text-xl font-extrabold text-sky-400">$0</span></div>
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-900/95 border border-emerald-500/25 space-y-2">
+                <div class="flex items-center justify-between"><span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Recaudación Confirmada</span><span id="cajaTotalEntradas" class="text-lg font-extrabold text-emerald-400">$0</span></div>
+                <div class="space-y-1 text-xs pt-1 border-t border-slate-800">
+                  <div class="flex justify-between"><span class="text-slate-400">Capital recuperado:</span><span id="cajaCapitalCobrado" class="font-bold text-white">$0</span></div>
+                  <div class="flex justify-between"><span class="text-slate-400">Interés cobrado hoy:</span><span id="cajaInteresCobrado" class="font-bold text-emerald-400">+$0</span></div>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-900/95 border border-blue-500/25 space-y-2">
+                <div class="flex items-center justify-between"><span class="text-xs font-semibold text-sky-400 uppercase tracking-wider">Colocación y Salidas Hoy</span><span id="cajaTotalSalidas" class="text-lg font-extrabold text-rose-400">$0</span></div>
+                <div class="space-y-1 text-xs pt-1 border-t border-slate-800">
+                  <div class="flex justify-between"><span class="text-slate-400">Interés programado (futuro):</span><span id="cajaInteresGeneradoHoy" class="font-bold text-sky-400">+$0</span></div>
+                  <div class="flex justify-between"><span class="text-slate-400">Gastos / Retiros hoy:</span><span id="cajaGastosHoy" class="font-bold text-rose-400">$0</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5 border border-emerald-500/20 space-y-5">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div>
+                <h2 class="text-base font-bold text-white">Control de Caja por Cobrador y Arqueo de Corte Diario</h2>
+                <p class="text-xs text-slate-400">Registra saldo inicial del cobrador, gastos/retiros autorizados, efectivo contado y acta de entrega-recepción</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 no-print">
+                <button type="button" data-action="open-expense" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-500/25 text-xs font-semibold flex items-center gap-1.5"><i data-lucide="minus-circle" class="w-3.5 h-3.5"></i> Registrar Gasto / Retiro</button>
+                <button type="button" data-action="export-corte-excel" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Corte Excel</button>
+                <button type="button" data-action="export-corte-pdf" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> Corte PDF</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-sky-400">1. Apertura de Ruta / Cobrador</h3>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Cobrador en Turno</label>
+                  <select id="corteCobradorSelect" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500">
+                    <option value="Luis Mendoza">Luis Mendoza</option>
+                    <option value="Carlos Ruiz">Carlos Ruiz</option>
+                    <option value="TODOS">Todos los cobradores (Consolidado)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Saldo Inicial Asignado al Cobrador ($)</label>
+                  <div class="flex gap-2">
+                    <input type="number" id="corteSaldoInicialInput" min="0" step="50" value="3000" class="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500">
+                    <button type="button" data-action="save-saldo-cobrador" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Fijar</button>
+                  </div>
+                </div>
+                <div class="pt-2 border-t border-slate-800 space-y-1.5 text-xs">
+                  <div class="flex justify-between"><span class="text-slate-400">+ Cobros confirmados recibidos:</span><span id="corteCobrosConfirmados" class="font-bold text-emerald-400">$0</span></div>
+                  <div class="flex justify-between"><span class="text-slate-400 text-[11px]">(Cobros reportados sin confirmar):</span><span id="corteCobrosPendientesConfirmar" class="font-semibold text-amber-400">$0</span></div>
+                  <div class="flex justify-between"><span class="text-slate-400">- Préstamos entregados:</span><span id="cortePrestamosEntregados" class="font-bold text-sky-400">$0</span></div>
+                  <div class="flex justify-between"><span class="text-slate-400">- Gastos y retiros autorizados:</span><span id="corteGastosAutorizados" class="font-bold text-rose-400">$0</span></div>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-400">2. Arqueo Físico y Diferencias</h3>
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between"><span class="text-xs text-slate-300">Efectivo Esperado en Caja:</span><span id="corteEfectivoEsperado" class="text-lg font-extrabold text-white">$0</span></div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Efectivo Contado Físicamente ($)</label>
+                  <input type="number" id="corteEfectivoContadoInput" min="0" step="1" placeholder="Ingresa el conteo físico..." class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-white focus:outline-none focus:border-emerald-500">
+                </div>
+                <div id="corteDiferenciaBox" class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                  <div><span class="text-xs text-slate-400 block">Diferencia Detectada</span><span id="corteDiferenciaLabel" class="text-[11px] text-slate-500">Ingresa el efectivo contado</span></div>
+                  <span id="corteDiferenciaMonto" class="text-base font-extrabold text-slate-300">$0</span>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-col justify-between space-y-3">
+                <div class="space-y-3">
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400">3. Entrega y Recepción de Cierre</h3>
+                  <div><label class="block text-[11px] text-slate-400 mb-1">Quién Entrega el Dinero</label><input type="text" id="corteQuienEntrega" value="Luis Mendoza (Cobrador)" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"></div>
+                  <div><label class="block text-[11px] text-slate-400 mb-1">Quién Recibe el Dinero</label><input type="text" id="corteQuienRecibe" value="Admin JASM (Director)" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"></div>
+                  <div><label class="block text-[11px] text-slate-400 mb-1">Observaciones del Corte</label><input type="text" id="corteObservaciones" placeholder="Ej. Sin novedad / Billetes verificados" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"></div>
+                </div>
+                <button type="button" data-action="generate-cierre-diario" class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white text-xs font-bold shadow-lg shadow-emerald-600/20 transition flex items-center justify-center gap-2 no-print">
+                  <i data-lucide="file-check" class="w-4 h-4"></i><span>Registrar Cierre Diario Auditado</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-bold text-white">Pagos Reportados Hoy (Cliente y Cobrador)</h2>
+                <p class="text-xs text-slate-400">Regla financiera: los pagos reportados no suman a efectivo recibido hasta ser confirmados. Haz clic en <strong class="text-sky-400">"Ver cliente"</strong> para ver su expediente</p>
+              </div>
+              <button type="button" data-action="copy-summary" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 self-start no-print"><i data-lucide="copy" class="w-3.5 h-3.5 text-sky-400"></i> Copiar Resumen Detallado</button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                    <th class="py-3 px-3">Hora</th><th class="py-3 px-3">Cliente</th><th class="py-3 px-3">Cobrador que reportó</th><th class="py-3 px-3">Capital / Interés</th><th class="py-3 px-3">Total Pagado</th><th class="py-3 px-3">Estado Efectivo</th><th class="py-3 px-3 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="pagosReportadosCajaBody" class="divide-y divide-slate-800/60 text-xs"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <div><h3 class="text-base font-bold text-white">Historial de Cortes Diarios (Automáticos 10:00 PM / Director)</h3><p class="text-xs text-slate-400">Respaldo auditado de cierres de caja, diferencias y entrega-recepción</p></div>
+              <span class="text-xs text-sky-400 font-semibold" id="totalCortesCount">0 Cortes Registrados</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                    <th class="py-2.5 px-3">Fecha y Hora</th><th class="py-2.5 px-3">Tipo de Corte</th><th class="py-2.5 px-3">Entrega / Recibe</th><th class="py-2.5 px-3">Cobrado</th><th class="py-2.5 px-3">Diferencia</th><th class="py-2.5 px-3 text-right">Saldo Cierre</th>
+                  </tr>
+                </thead>
+                <tbody id="historialCortesBody" class="divide-y divide-slate-800/60 text-xs"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div><h2 class="text-base font-bold text-white">Bitácora General de Entradas y Salidas</h2><p class="text-xs text-slate-400">Todos los movimientos de efectivo del turno actual</p></div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                    <th class="py-3 px-3">Hora</th><th class="py-3 px-3">Concepto</th><th class="py-3 px-3">Tipo</th><th class="py-3 px-3 text-right">Monto</th>
+                  </tr>
+                </thead>
+                <tbody id="cajaMovimientosBody" class="divide-y divide-slate-800/60 text-sm"></tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      },
+
+      render() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+        container.innerHTML = this.template();
+        this.bindEvents();
+        this.refresh();
+        window.JASM.utils.refreshIcons();
+      },
+
+      bindEvents() {
+        if (this.eventsBound) return;
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        container.addEventListener('click', (e) => {
+          const confirmBtn = e.target.closest('[data-confirm-payment]');
+          if (confirmBtn) {
+            e.stopPropagation();
+            this.confirmarPagoReportado(confirmBtn.dataset.confirmPayment);
+            return;
+          }
+
+          const viewClientBtn = e.target.closest('[data-view-client-payment]');
+          if (viewClientBtn) {
+            e.stopPropagation();
+            window.JASM.clientes.openDetailFromPayment(viewClientBtn.dataset.viewClientPayment);
+            return;
+          }
+
+          const actionBtn = e.target.closest('[data-action]');
+          if (!actionBtn) return;
+
+          const actions = {
+            'toggle-caja-director': () => this.toggleManualDirector(),
+            'reset-caja-schedule': () => this.resetHorarioAutomatico(),
+            'open-expense': () => window.JASM.modals.open('expenseModal'),
+            'export-corte-excel': () => window.JASM.reportes.exportCajaCorteExcel(),
+            'export-corte-pdf': () => window.JASM.reportes.exportCajaCortePDF(),
+            'save-saldo-cobrador': () => this.guardarSaldoInicialCobrador(),
+            'generate-cierre-diario': () => this.generarReporteCierreDiario(),
+            'copy-summary': () => window.JASM.reportes.copySummaryToClipboard()
+          };
+          if (actions[actionBtn.dataset.action]) actions[actionBtn.dataset.action]();
+        });
+
+        container.addEventListener('input', (e) => {
+          if (e.target.id === 'corteSaldoInicialInput' || e.target.id === 'corteEfectivoContadoInput') {
+            this.recalculateCorte();
+          }
+        });
+
+        container.addEventListener('change', (e) => {
+          if (e.target.id === 'corteCobradorSelect') {
+            this.recalculateCorte();
+          }
+        });
+
+        this.eventsBound = true;
+      },
+
+      refresh() {
+        this.updateUI();
+        this.recalculateCorte();
+        this.renderPagosReportados();
+        this.renderHistorialCortes();
+        this.renderMovimientos();
+      },
+
+      evaluateSchedule(triggerAutoCut) {
+        const { state } = window.JASM.db;
+        const { showToast } = window.JASM.utils;
+
+        if (state.cajaOverrideMode !== 'auto') return;
+
+        const hour = new Date().getHours();
+        const shouldBeOpen = hour >= 8 && hour < 22;
+
+        if (state.cajaAbierta && !shouldBeOpen) {
+          state.cajaAbierta = false;
+          if (triggerAutoCut) {
+            this.registrarCorte('Automático (10:00 PM)', 'Sistema JASM');
+            showToast('10:00 PM: Corte automático diario ejecutado y caja cerrada.', 'info');
+          }
+        } else if (!state.cajaAbierta && shouldBeOpen) {
+          state.cajaAbierta = true;
+          state.saldoInicialCaja = state.cajaDisponible;
+          if (triggerAutoCut) {
+            showToast('08:00 AM: Caja abierta automáticamente para operación.', 'success');
+          }
+        }
+        this.updateUI();
+      },
+
+      toggleManualDirector() {
+        const { state } = window.JASM.db;
+        const { showToast } = window.JASM.utils;
+
+        if (state.userRole !== 'Director') {
+          showToast('Acceso denegado: Únicamente el Director/Admin puede abrir o cerrar caja manualmente.', 'error');
+          return;
+        }
+
+        if (state.cajaAbierta) {
+          state.cajaAbierta = false;
+          state.cajaOverrideMode = 'manual_closed';
+          this.registrarCorte('Cierre Manual + Corte', 'Director (Admin)');
+          showToast('Caja cerrada y corte diario registrado por el Director.', 'success');
+        } else {
+          state.cajaAbierta = true;
+          state.cajaOverrideMode = 'manual_open';
+          showToast('Caja abierta por el Director: Cobradores y usuarios habilitados a cualquier hora.', 'success');
+        }
+        this.refresh();
+      },
+
+      resetHorarioAutomatico() {
+        const { state } = window.JASM.db;
+        const { showToast } = window.JASM.utils;
+
+        if (state.userRole !== 'Director') {
+          showToast('Solo el Director puede cambiar el modo de horario de caja.', 'error');
+          return;
+        }
+        state.cajaOverrideMode = 'auto';
+        this.evaluateSchedule(false);
+        showToast('Horario automático restablecido (Apertura 8:00 AM · Cierre 10:00 PM).', 'info');
+      },
+
+      registrarCorte(tipo, responsable) {
+        const { state } = window.JASM.db;
+        const nowStr = new Date().toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+        const entrega = document.getElementById('corteQuienEntrega')?.value || 'Cobrador en turno';
+        const recibe = document.getElementById('corteQuienRecibe')?.value || responsable;
+
+        state.historialCortes.unshift({
+          fecha: nowStr,
+          tipo,
+          entrega,
+          recibe,
+          cobrado: state.cobradoHoy,
+          diferencia: 0,
+          saldoCierre: state.cajaDisponible
+        });
+      },
+
+      confirmarPagoReportado(paymentId) {
+        const { state } = window.JASM.db;
+        const { fmt, showToast } = window.JASM.utils;
+
+        if (state.userRole === 'Cobrador') {
+          showToast('Solo Director o Gerente puede confirmar la recepción física del efectivo.', 'error');
+          return;
+        }
+
+        const pago = state.pagosReportadosHoy.find(p => p.id === Number(paymentId));
+        if (!pago || pago.confirmado) return;
+
+        pago.confirmado = true;
+        state.interesesCobrados += (pago.interes || 0) + (pago.mora || 0);
+        if (pago.mora > 0) state.moraTotal = Math.max(0, state.moraTotal - pago.mora);
+
+        const cuota = state.cuotasHoy.find(c => c.id === pago.cuotaId);
+        if (cuota) cuota.atraso = 'Cobrado';
+
+        const now = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+        state.movimientosCaja.unshift({
+          hora: now,
+          concepto: `Efectivo confirmado: ${pago.cliente} (Entrega: ${pago.cobrador})`,
+          tipo: 'Ingreso',
+          monto: pago.total
+        });
+
+        window.JASM.app.refreshAll();
+        showToast(`Efectivo de ${fmt(pago.total)} confirmado en caja.`, 'success');
+      },
+
+      guardarSaldoInicialCobrador() {
+        const { state } = window.JASM.db;
+        const { fmt, showToast } = window.JASM.utils;
+
+        const cobrador = document.getElementById('corteCobradorSelect').value;
+        const val = parseFloat(document.getElementById('corteSaldoInicialInput').value) || 0;
+
+        if (cobrador === 'TODOS') {
+          state.saldoInicialCaja = val;
+        } else {
+          state.saldosInicialesCobrador[cobrador] = val;
+          state.saldoInicialCaja = Object.values(state.saldosInicialesCobrador).reduce((a, b) => a + b, 0);
+        }
+        window.JASM.app.refreshAll();
+        showToast(`Saldo inicial de ${fmt(val)} registrado para ${cobrador}.`, 'success');
+      },
+
+      recalculateCorte() {
+        const cobradorEl = document.getElementById('corteCobradorSelect');
+        if (!cobradorEl) return null;
+
+        const { state } = window.JASM.db;
+        const { fmt } = window.JASM.utils;
+
+        const cobrador = cobradorEl.value;
+        const saldoInicialInput = document.getElementById('corteSaldoInicialInput');
+
+        let saldoInicial = cobrador === 'TODOS'
+          ? state.saldoInicialCaja
+          : (state.saldosInicialesCobrador[cobrador] ?? 0);
+
+        if (document.activeElement !== saldoInicialInput) {
+          saldoInicialInput.value = saldoInicial;
+        } else {
+          saldoInicial = parseFloat(saldoInicialInput.value) || 0;
+        }
+
+        const matchCob = (itemCob) => cobrador === 'TODOS' || itemCob === cobrador;
+
+        const cobrosConf = state.pagosReportadosHoy.filter(p => p.confirmado && matchCob(p.cobrador)).reduce((acc, p) => acc + p.total, 0);
+        const cobrosPend = state.pagosReportadosHoy.filter(p => !p.confirmado && matchCob(p.cobrador)).reduce((acc, p) => acc + p.total, 0);
+        const prestamosEnt = state.desembolsosRegistro.filter(d => matchCob(d.cobrador)).reduce((acc, d) => acc + d.capital, 0);
+        const gastosAut = state.gastosRegistro.filter(g => matchCob(g.cobrador)).reduce((acc, g) => acc + g.monto, 0);
+        const efectivoEsperado = saldoInicial + cobrosConf - prestamosEnt - gastosAut;
+
+        document.getElementById('corteCobrosConfirmados').textContent = fmt(cobrosConf);
+        document.getElementById('corteCobrosPendientesConfirmar').textContent = fmt(cobrosPend);
+        document.getElementById('cortePrestamosEntregados').textContent = fmt(prestamosEnt);
+        document.getElementById('corteGastosAutorizados').textContent = fmt(gastosAut);
+        document.getElementById('corteEfectivoEsperado').textContent = fmt(efectivoEsperado);
+
+        const contadoRaw = document.getElementById('corteEfectivoContadoInput').value;
+        const diffMontoEl = document.getElementById('corteDiferenciaMonto');
+        const diffLabelEl = document.getElementById('corteDiferenciaLabel');
+        const diffBoxEl = document.getElementById('corteDiferenciaBox');
+
+        if (contadoRaw === '') {
+          diffMontoEl.textContent = '$0';
+          diffMontoEl.className = 'text-base font-extrabold text-slate-300';
+          diffLabelEl.textContent = 'Ingresa el efectivo contado';
+          diffBoxEl.className = 'p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between';
+        } else {
+          const contado = parseFloat(contadoRaw) || 0;
+          const diff = contado - efectivoEsperado;
+          if (diff === 0) {
+            diffMontoEl.textContent = '$0 (Cuadrado)';
+            diffMontoEl.className = 'text-base font-extrabold text-emerald-400';
+            diffLabelEl.textContent = 'Sin diferencias en efectivo';
+            diffBoxEl.className = 'p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-between';
+          } else if (diff < 0) {
+            diffMontoEl.textContent = '-' + fmt(Math.abs(diff));
+            diffMontoEl.className = 'text-base font-extrabold text-rose-400';
+            diffLabelEl.textContent = 'Faltante detectado en arqueo';
+            diffBoxEl.className = 'p-3 rounded-xl bg-rose-950/30 border border-rose-500/30 flex items-center justify-between';
+          } else {
+            diffMontoEl.textContent = '+' + fmt(diff);
+            diffMontoEl.className = 'text-base font-extrabold text-amber-400';
+            diffLabelEl.textContent = 'Sobrante detectado en arqueo';
+            diffBoxEl.className = 'p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 flex items-center justify-between';
+          }
+        }
+
+        return { cobrador, saldoInicial, cobrosConf, cobrosPend, prestamosEnt, gastosAut, efectivoEsperado };
+      },
+
+      generarReporteCierreDiario() {
+        const data = this.recalculateCorte();
+        if (!data) return;
+
+        const { state } = window.JASM.db;
+        const { showToast } = window.JASM.utils;
+
+        const contadoRaw = document.getElementById('corteEfectivoContadoInput').value;
+        if (contadoRaw === '') {
+          showToast('Ingresa el efectivo contado físicamente antes de registrar el cierre.', 'error');
+          return;
+        }
+
+        const contado = parseFloat(contadoRaw) || 0;
+        const diferencia = contado - data.efectivoEsperado;
+        const entrega = document.getElementById('corteQuienEntrega').value.trim() || data.cobrador;
+        const recibe = document.getElementById('corteQuienRecibe').value.trim() || 'Admin JASM';
+        const obs = document.getElementById('corteObservaciones').value.trim();
+
+        const nowStr = new Date().toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+        state.historialCortes.unshift({
+          fecha: nowStr,
+          tipo: `Cierre (${data.cobrador})${obs ? ' · ' + obs : ''}`,
+          entrega,
+          recibe,
+          cobrado: data.cobrosConf,
+          diferencia,
+          saldoCierre: contado
+        });
+
+        this.renderHistorialCortes();
+        showToast('Reporte de cierre diario registrado con entrega y recepción.', 'success');
+      },
+
+      updateUI() {
+        const { state } = window.JASM.db;
+        const { fmt, refreshIcons } = window.JASM.utils;
+
+        const headerBadge = document.getElementById('headerCajaBadge');
+        const headerText = document.getElementById('headerCajaStatusText');
+        if (headerBadge && headerText) {
+          if (state.cajaAbierta) {
+            headerBadge.className = 'px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition';
+            headerText.textContent = state.cajaOverrideMode === 'manual_open' ? 'Caja Abierta (Autorizada Director)' : 'Caja Abierta (08:00 - 22:00)';
+          } else {
+            headerBadge.className = 'px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-semibold flex items-center gap-1.5 transition';
+            headerText.textContent = 'Caja Cerrada (Abre 08:00 AM)';
+          }
+        }
+
+        const badgeEstado = document.getElementById('cajaBadgeEstado');
+        const iconBox = document.getElementById('cajaStatusIconBox');
+        const btnDirector = document.getElementById('btnToggleCajaDirector');
+        const btnText = document.getElementById('btnToggleCajaText');
+        const subtext = document.getElementById('cajaHorarioSubtext');
+        if (!btnDirector) return;
+
+        const isDirector = state.userRole === 'Director';
+
+        if (state.cajaAbierta) {
+          badgeEstado.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+          badgeEstado.textContent = state.cajaOverrideMode === 'manual_open' ? 'ABIERTA POR DIRECTOR (24/7)' : 'ABIERTA PARA OPERACIÓN';
+          iconBox.className = 'w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0';
+          iconBox.innerHTML = '<i data-lucide="unlock" class="w-6 h-6"></i>';
+
+          btnDirector.className = `px-4 py-2.5 rounded-xl ${isDirector ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-slate-800 text-slate-500 cursor-not-allowed'} text-xs font-bold shadow-lg transition flex items-center gap-2`;
+          btnText.textContent = isDirector ? 'Cerrar Caja y Ejecutar Corte' : 'Solo Director puede cerrar caja';
+        } else {
+          badgeEstado.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30';
+          badgeEstado.textContent = 'CERRADA · CORTE REALIZADO';
+          iconBox.className = 'w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0';
+          iconBox.innerHTML = '<i data-lucide="lock" class="w-6 h-6"></i>';
+
+          btnDirector.className = `px-4 py-2.5 rounded-xl ${isDirector ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-800 text-slate-500 cursor-not-allowed'} text-xs font-bold shadow-lg transition flex items-center gap-2`;
+          btnText.textContent = isDirector ? 'Abrir Caja Ahora (Para Cobradores/Usuarios)' : 'Bloqueada (Requiere apertura del Director)';
+        }
+
+        subtext.innerHTML = state.cajaOverrideMode === 'manual_open'
+          ? 'Modo especial activo: <strong class="text-emerald-400">Abierta manualmente por el Director</strong> fuera de horario regular para cobradores y usuarios.'
+          : 'Programación automática: <strong class="text-slate-200">Apertura 08:00 AM</strong> · <strong class="text-slate-200">Corte y Cierre 10:00 PM</strong> diario.';
+
+        const totalGastosHoy = state.gastosRegistro.reduce((acc, g) => acc + g.monto, 0);
+
+        document.getElementById('cajaSaldoInicial').textContent = fmt(state.saldoInicialCaja);
+        document.getElementById('cajaSaldoHeader').textContent = fmt(state.cajaDisponible);
+        document.getElementById('cajaTotalEntradas').textContent = fmt(state.cobradoHoy);
+        document.getElementById('cajaCapitalCobrado').textContent = fmt(state.capitalCobradoHoy);
+        document.getElementById('cajaInteresCobrado').textContent = '+' + fmt(state.interesCobradoHoy);
+        document.getElementById('cajaTotalSalidas').textContent = fmt(state.prestadoHoy + totalGastosHoy);
+        document.getElementById('cajaInteresGeneradoHoy').textContent = '+' + fmt(state.interesGeneradoHoy);
+        const gastosEl = document.getElementById('cajaGastosHoy');
+        if (gastosEl) gastosEl.textContent = fmt(totalGastosHoy);
+
+        refreshIcons();
+      },
+
+      renderPagosReportados() {
+        const tbody = document.getElementById('pagosReportadosCajaBody');
+        if (!tbody) return;
+
+        const { state } = window.JASM.db;
+        const { fmt } = window.JASM.utils;
+        tbody.innerHTML = '';
+
+        state.pagosReportadosHoy.forEach(p => {
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-800/40 transition cursor-pointer';
+          tr.dataset.viewClientPayment = String(p.id);
+
+          const estadoBadge = p.confirmado
+            ? '<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold">Confirmado en Caja</span>'
+            : '<span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-bold">Reportado (Pendiente)</span>';
+
+          const confirmBtn = !p.confirmado
+            ? `<button type="button" data-confirm-payment="${p.id}" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition mr-1">Confirmar</button>`
+            : '';
+
+          tr.innerHTML = `
+            <td class="py-3 px-3 text-slate-400">${p.hora}</td>
+            <td class="py-3 px-3 font-bold text-white">${p.cliente}</td>
+            <td class="py-3 px-3"><span class="px-2 py-0.5 rounded-full bg-blue-500/15 text-sky-400 font-semibold">${p.cobrador}</span></td>
+            <td class="py-3 px-3 text-slate-300">Cap: <strong class="text-white">${fmt(p.capital)}</strong> · Int: <strong class="text-emerald-400">${fmt(p.interes)}</strong></td>
+            <td class="py-3 px-3 font-extrabold text-emerald-400">${fmt(p.total)}</td>
+            <td class="py-3 px-3">${estadoBadge}</td>
+            <td class="py-3 px-3 text-right whitespace-nowrap">${confirmBtn}<button type="button" data-view-client-payment="${p.id}" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-blue-600 text-sky-400 hover:text-white font-semibold transition">Ver cliente</button></td>
+          `;
+          tbody.appendChild(tr);
+        });
+      },
+
+      renderHistorialCortes() {
+        const tbody = document.getElementById('historialCortesBody');
+        if (!tbody) return;
+
+        const { state } = window.JASM.db;
+        const { fmt } = window.JASM.utils;
+        tbody.innerHTML = '';
+
+        const countEl = document.getElementById('totalCortesCount');
+        if (countEl) countEl.textContent = `${state.historialCortes.length} Cortes Registrados`;
+
+        state.historialCortes.forEach(c => {
+          const diff = Number(c.diferencia || 0);
+          const diffText = diff === 0 ? '$0' : (diff > 0 ? '+' + fmt(diff) : '-' + fmt(Math.abs(diff)));
+          const diffColor = diff === 0 ? 'text-slate-400' : (diff > 0 ? 'text-amber-400' : 'text-rose-400');
+
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-800/30';
+          tr.innerHTML = `
+            <td class="py-2.5 px-3 text-slate-300 font-medium">${c.fecha}</td>
+            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded bg-blue-500/15 text-sky-400 font-semibold">${c.tipo}</span></td>
+            <td class="py-2.5 px-3 text-slate-300">${c.entrega || 'Cobrador'} → <strong class="text-white">${c.recibe || c.responsable || 'Director'}</strong></td>
+            <td class="py-2.5 px-3 text-emerald-400 font-semibold">${fmt(c.cobrado)}</td>
+            <td class="py-2.5 px-3 font-bold ${diffColor}">${diffText}</td>
+            <td class="py-2.5 px-3 text-right font-bold text-white">${fmt(c.saldoCierre)}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      },
+
+      renderMovimientos() {
+        const tbody = document.getElementById('cajaMovimientosBody');
+        if (!tbody) return;
+
+        const { state } = window.JASM.db;
+        const { fmt } = window.JASM.utils;
+        tbody.innerHTML = '';
+
+        state.movimientosCaja.forEach(m => {
+          const isIngreso = m.tipo === 'Ingreso';
+          const isReportado = m.tipo === 'Reportado';
+          const badgeClass = isIngreso ? 'bg-emerald-500/15 text-emerald-400' : isReportado ? 'bg-amber-500/15 text-amber-400' : 'bg-rose-500/15 text-rose-400';
+          const amountClass = isIngreso ? 'text-emerald-400' : isReportado ? 'text-amber-400' : 'text-rose-400';
+          const sign = isIngreso ? '+' : isReportado ? '~' : '-';
+
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-800/30';
+          tr.innerHTML = `
+            <td class="py-3 px-3 text-xs text-slate-400">${m.hora}</td>
+            <td class="py-3 px-3 text-xs text-slate-200 font-medium">${m.concepto}</td>
+            <td class="py-3 px-3"><span class="px-2 py-0.5 rounded text-[11px] font-bold ${badgeClass}">${m.tipo}</span></td>
+            <td class="py-3 px-3 text-right text-xs font-bold ${amountClass}">${sign}${fmt(m.monto)}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
+    };
+
+    // ==================== MÓDULO 9: REPORTES ====================
+    window.JASM.reportes = {
+      copySummaryToClipboard() {
+        const { state } = window.JASM.db;
+        const { fmt, copyToClipboard } = window.JASM.utils;
+
+        const text = `JASM Microcréditos - Resumen Detallado de Caja\nSaldo Inicial: ${fmt(state.saldoInicialCaja)}\nRecaudación Confirmada Hoy: ${fmt(state.cobradoHoy)} (Capital: ${fmt(state.capitalCobradoHoy)} | Interés: ${fmt(state.interesCobradoHoy)})\nPrestado Hoy: ${fmt(state.prestadoHoy)} (Interés programado: ${fmt(state.interesGeneradoHoy)} | Total: ${fmt(state.prestadoHoy + state.interesGeneradoHoy)})\nSaldo Final en Caja: ${fmt(state.cajaDisponible)}`;
+        copyToClipboard(text, 'Resumen detallado de caja copiado al portapapeles.');
+      },
+
+      exportBalancesExcel() {
+        const { todayISO, downloadExcelHtml, showToast } = window.JASM.utils;
+        const getTxt = (id) => document.getElementById(id)?.textContent || '$0';
+
+        const summaryTable = `
+          <table>
+            <tr><th>Concepto</th><th>Detalle</th><th>Valor</th></tr>
+            <tr><td>Periodo de Corte</td><td>Rango</td><td>${getTxt('balPeriodoBadge')}</td></tr>
+            <tr><td>Balance Neto (Ganancia - Gastos)</td><td>${getTxt('balFormulaGananciaDetalle')}</td><td>${getTxt('balPeriodoGananciaNeta')}</td></tr>
+            <tr><td>ROI del Periodo</td><td>${getTxt('balFormulaROIDetalle')}</td><td>${getTxt('balPeriodoROI')}</td></tr>
+            <tr><td>Cobrado en Total</td><td>${getTxt('balCountAbonos')} (${getTxt('balCobrosSubdetalle')})</td><td>${getTxt('balPeriodoCobros')}</td></tr>
+            <tr><td>Prestado en el Periodo</td><td>${getTxt('balCountPrestamos')} (${getTxt('balPrestamosSubdetalle')})</td><td>${getTxt('balPeriodoPrestamos')}</td></tr>
+            <tr><td>Gastos Registrados</td><td>${getTxt('balCountGastos')}</td><td>${getTxt('balPeriodoGastos')}</td></tr>
+            <tr><td>Capital Pendiente en Cartera</td><td>Actual</td><td>${getTxt('balCarteraCapitalPendiente')}</td></tr>
+            <tr><td>Clientes Activos</td><td>Actual</td><td>${getTxt('balCarteraClientesActivos')}</td></tr>
+            <tr><td>Mora Acumulada</td><td>Actual</td><td>${getTxt('balCarteraMora')}</td></tr>
+            <tr><td>Índice de Recuperación</td><td>Actual</td><td>${getTxt('balCarteraRecuperacion')}</td></tr>
+            <tr><td>Recaudación - Capital</td><td>Desglose</td><td>${getTxt('balRecCapital')}</td></tr>
+            <tr><td>Recaudación - Intereses</td><td>Desglose</td><td>${getTxt('balRecInteres')}</td></tr>
+            <tr><td>Recaudación - Mora</td><td>Desglose</td><td>${getTxt('balRecMora')}</td></tr>
+            <tr><td>Recaudación - Cargos</td><td>Desglose</td><td>${getTxt('balRecCargos')}</td></tr>
+            <tr><td>Recaudación - Descuentos</td><td>Desglose</td><td>${getTxt('balRecDescuentos')}</td></tr>
+          </table><br/>${document.getElementById('balancesExportTable')?.outerHTML || ''}`;
+
+        downloadExcelHtml(`JASM_Balances_${todayISO()}.xls`, 'Reporte de Balances Financieros y ROI', summaryTable);
+        showToast('Reporte de Balances y ROI exportado en Excel.', 'success');
+      },
+
+      exportBalancesPDF() {
+        const { showToast } = window.JASM.utils;
+        showToast('Preparando vista PDF del Balance para guardar o imprimir...', 'info');
+        setTimeout(() => window.print(), 250);
+      },
+
+      exportCajaCorteExcel() {
+        const data = window.JASM.caja.recalculateCorte();
+        if (!data) return;
+
+        const { fmt, todayISO, downloadExcelHtml, showToast } = window.JASM.utils;
+        const contado = document.getElementById('corteEfectivoContadoInput')?.value || '0';
+        const entrega = document.getElementById('corteQuienEntrega')?.value || '';
+        const recibe = document.getElementById('corteQuienRecibe')?.value || '';
+
+        const table = `
+          <table>
+            <tr><th>Campo de Control de Caja</th><th>Detalle / Monto</th></tr>
+            <tr><td>Fecha</td><td>${todayISO()}</td></tr>
+            <tr><td>Cobrador</td><td>${data.cobrador}</td></tr>
+            <tr><td>Saldo Inicial del Cobrador</td><td>${fmt(data.saldoInicial)}</td></tr>
+            <tr><td>Cobros Confirmados Recibidos</td><td>${fmt(data.cobrosConf)}</td></tr>
+            <tr><td>Cobros Reportados Pendientes de Confirmar</td><td>${fmt(data.cobrosPend)}</td></tr>
+            <tr><td>Préstamos Entregados</td><td>${fmt(data.prestamosEnt)}</td></tr>
+            <tr><td>Gastos y Retiros Autorizados</td><td>${fmt(data.gastosAut)}</td></tr>
+            <tr><td>Efectivo Esperado</td><td>${fmt(data.efectivoEsperado)}</td></tr>
+            <tr><td>Efectivo Contado</td><td>${fmt(contado)}</td></tr>
+            <tr><td>Diferencia</td><td>${fmt((parseFloat(contado) || 0) - data.efectivoEsperado)}</td></tr>
+            <tr><td>Quién Entrega</td><td>${entrega}</td></tr>
+            <tr><td>Quién Recibe</td><td>${recibe}</td></tr>
+          </table>`;
+
+        downloadExcelHtml(`JASM_Corte_Caja_${todayISO()}.xls`, 'Reporte de Cierre Diario de Caja', table);
+        showToast('Reporte de Corte de Caja exportado en Excel.', 'success');
+      },
+
+      exportCajaCortePDF() {
+        const { showToast } = window.JASM.utils;
+        showToast('Preparando reporte PDF de Cierre de Caja...', 'info');
+        setTimeout(() => window.print(), 250);
+      }
+    };
+
+    // ==================== MÓDULO 10: MODALS & ESTADO DE CUENTA JASM ====================
+    window.JASM.modals = {
+      open(modalId) {
+        const el = document.getElementById(modalId);
+        if (el) el.classList.remove('hidden');
+        window.JASM.utils.refreshIcons();
+      },
+
+      close(modalId) {
+        const el = document.getElementById(modalId);
+        if (el) el.classList.add('hidden');
+      },
+
+      openLoanStatement(clientName) {
+        const { state } = window.JASM.db;
+        const { fmtExact, fmt, refreshIcons } = window.JASM.utils;
+
+        const client = state.clientes.find(c => c.nombre.toLowerCase() === String(clientName || '').toLowerCase()) || {
+          codigoRef: 'JASM-1050',
+          fechaApertura: new Date().toLocaleDateString('es-MX'),
+          nombre: clientName || 'Cliente JASM',
+          cobrador: 'Luis Mendoza',
+          monto: 10000,
+          tasaTotal: 20,
+          cuotasTotales: 10,
+          cuotasPagadas: 4,
+          saldo: 7200,
+          frecuencia: 'Semanal'
+        };
+
+        const capitalInicial = Number(client.monto || 10000);
+        const tasaTotal = Number(client.tasaTotal || 20);
+        const totalInteres = capitalInicial * (tasaTotal / 100);
+        const totalContratado = capitalInicial + totalInteres;
+        const cuotasTotales = Number(client.cuotasTotales || 10);
+        const cuotaMonto = totalContratado / cuotasTotales;
+        const capPorCuota = capitalInicial / cuotasTotales;
+        const intPorCuota = totalInteres / cuotasTotales;
+        const tasaPorCuota = (tasaTotal / cuotasTotales).toFixed(4);
+
+        const cuotasPagadas = Math.min(
+          cuotasTotales,
+          Math.max(0, Number(client.cuotasPagadas ?? Math.round((totalContratado - client.saldo) / cuotaMonto)))
+        );
+        const cuotasPendientes = Math.max(0, cuotasTotales - cuotasPagadas);
+
+        const daysStep = client.frecuencia === 'Diaria' ? 1
+          : client.frecuencia === 'Semanal' ? 7
+          : client.frecuencia === 'Quincenal' ? 15
+          : 30;
+
+        let baseDate = new Date();
+        if (client.fechaApertura && client.fechaApertura.includes('/')) {
+          const [dd, mm, yyyy] = client.fechaApertura.split('/');
+          const parsed = new Date(Number(yyyy), Number(mm) - 1, Number(dd));
+          if (!isNaN(parsed.getTime())) baseDate = parsed;
+        }
+
+        const formatDMY = (d) => d.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+        const schedule = [];
+        let runningBalance = totalContratado;
+        let runningCapital = capitalInicial;
+        let proximoPagoStr = 'Liquidado';
+
+        for (let i = 1; i <= cuotasTotales; i++) {
+          const dueDate = new Date(baseDate);
+          dueDate.setDate(dueDate.getDate() + i * daysStep);
+          const isPaid = i <= cuotasPagadas;
+          runningBalance = Math.max(0, runningBalance - cuotaMonto);
+          runningCapital = Math.max(0, runningCapital - capPorCuota);
+
+          if (!isPaid && proximoPagoStr === 'Liquidado') {
+            proximoPagoStr = formatDMY(dueDate);
+          }
+
+          schedule.push({
+            num: i,
+            fecha: formatDMY(dueDate),
+            capital: capPorCuota,
+            interes: intPorCuota,
+            cuota: cuotaMonto,
+            balance: runningBalance,
+            capitalRestante: runningCapital,
+            pagado: isPaid
+          });
+        }
+
+        const totalCapPagado = capPorCuota * cuotasPagadas;
+        const totalIntPagado = intPorCuota * cuotasPagadas;
+        const totalGeneralPagado = cuotaMonto * cuotasPagadas;
+        const capitalActual = Math.max(0, capitalInicial - totalCapPagado);
+        const totalPorSaldar = Math.max(0, totalContratado - totalGeneralPagado);
+
+        const setTxt = (id, text) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = text;
+        };
+
+        setTxt('stmtFechaEmision', 'Emitido: ' + formatDMY(new Date()));
+        setTxt('stmtClienteNombre', client.nombre);
+        setTxt('stmtCuotasPendientesBadge', `${cuotasPendientes} ${cuotasPendientes === 1 ? 'Cuota pendiente' : 'Cuotas pendientes'}`);
+        setTxt('stmtCodigo', client.codigoRef || 'JASM-001');
+        setTxt('stmtCapitalActual', fmtExact(capitalActual));
+        setTxt('stmtProximoPago', proximoPagoStr);
+        setTxt('stmtBalancePendiente', fmtExact(totalPorSaldar));
+        setTxt('stmtFechaApertura', client.fechaApertura || formatDMY(baseDate));
+        setTxt('stmtCapitalInicial', fmtExact(capitalInicial));
+        setTxt('stmtTotalPorSaldar', fmtExact(totalPorSaldar));
+        setTxt('stmtCuotasProgreso', `${cuotasPagadas}/${cuotasTotales}`);
+        setTxt('stmtTasaInteres', `${tasaPorCuota}% por cuota (${tasaTotal}% total)`);
+        setTxt('stmtModalidad', (client.frecuencia || 'SEMANAL').toUpperCase());
+        setTxt('stmtParcialPendiente', '$0');
+        setTxt('stmtCobradorLabel', `Cobrador asignado: ${client.cobrador || 'Luis Mendoza'}`);
+
+        const pagosBody = document.getElementById('stmtPagosBody');
+        if (pagosBody) {
+          pagosBody.innerHTML = '';
+          const paidRows = schedule.filter(s => s.pagado).reverse();
+          if (paidRows.length === 0) {
+            pagosBody.innerHTML = '<tr><td colspan="7" class="py-3 px-3 text-center text-slate-400">Aún no se registran abonos aplicados en este crédito.</td></tr>';
+          } else {
+            paidRows.forEach(p => {
+              const tr = document.createElement('tr');
+              tr.innerHTML = `
+                <td class="py-2 px-2.5"><span class="text-[9px] font-bold uppercase text-[#1E3A8A] block">PAGO CUOTA ${p.num}/${cuotasTotales}</span><span class="font-medium text-slate-800">${p.fecha}</span></td>
+                <td class="py-2 px-2.5">${fmtExact(p.capital)}</td>
+                <td class="py-2 px-2.5">${fmtExact(p.interes)}</td>
+                <td class="py-2 px-2.5">$0</td>
+                <td class="py-2 px-2.5">$0</td>
+                <td class="py-2 px-2.5 font-bold text-slate-900">${fmt(Math.round(p.cuota))}</td>
+                <td class="py-2 px-2.5 text-right font-semibold text-slate-800">${fmtExact(p.capitalRestante)}</td>
+              `;
+              pagosBody.appendChild(tr);
+            });
+          }
+        }
+
+        setTxt('stmtTotalCapPagado', fmtExact(totalCapPagado));
+        setTxt('stmtTotalIntPagado', fmtExact(totalIntPagado));
+        setTxt('stmtTotalMoraPagada', '$0');
+        setTxt('stmtTotalGeneralPagado', fmtExact(totalGeneralPagado));
+
+        const amortBody = document.getElementById('stmtAmortizacionBody');
+        if (amortBody) {
+          amortBody.innerHTML = '';
+          schedule.forEach(row => {
+            const tr = document.createElement('tr');
+            tr.className = row.pagado ? 'bg-emerald-50/80' : 'bg-white';
+            const statusHtml = row.pagado
+              ? '<span class="font-bold text-emerald-700">✓ Pagado</span>'
+              : '<span class="font-bold text-amber-600">Pendiente</span>';
+
+            tr.innerHTML = `
+              <td class="py-2 px-2.5 font-semibold text-slate-700">${row.num}</td>
+              <td class="py-2 px-2.5 text-slate-700">${row.fecha}</td>
+              <td class="py-2 px-2.5 text-slate-800">${fmtExact(row.capital)}</td>
+              <td class="py-2 px-2.5 text-slate-800">${fmtExact(row.interes)}</td>
+              <td class="py-2 px-2.5 font-bold text-slate-900">${fmt(Math.round(row.cuota))}</td>
+              <td class="py-2 px-2.5 text-slate-800">${fmtExact(row.balance)}</td>
+              <td class="py-2 px-2.5 text-right">${statusHtml}</td>
+            `;
+            amortBody.appendChild(tr);
+          });
+        }
+
+        this.open('loanStatementModal');
+        refreshIcons();
+      },
+
+      printLoanStatement() {
+        document.body.classList.add('printing-statement');
+        const cleanup = () => {
+          document.body.classList.remove('printing-statement');
+          window.removeEventListener('afterprint', cleanup);
+        };
+        window.addEventListener('afterprint', cleanup);
+        window.print();
+      },
+
+      openNewLoan() {
+        const { state } = window.JASM.db;
+        const { showToast } = window.JASM.utils;
+
+        if (!state.cajaAbierta) {
+          showToast('La caja está cerrada (10:00 PM - 08:00 AM). Pide al Director abrir caja para desembolsar.', 'error');
+          return;
+        }
+        this.open('newLoanModal');
+        this.updateLoanPreview();
+      },
+
+      updateLoanPreview() {
+        const { fmt } = window.JASM.utils;
+        const amount = parseFloat(document.getElementById('loanAmount')?.value) || 0;
+        const rate = parseFloat(document.getElementById('loanRate')?.value) || 0;
+        const count = parseInt(document.getElementById('loanInstallments')?.value, 10) || 1;
+        const freq = document.getElementById('loanFreq')?.value || 'Semanal';
+
+        const totalInterest = amount * (rate / 100);
+        const total = amount + totalInterest;
+        const cuota = Math.ceil(total / count);
+
+        document.getElementById('previewFreqLabel').textContent = freq;
+        document.getElementById('previewInstallmentAmount').textContent = fmt(cuota);
+        document.getElementById('previewTotalPayable').textContent = fmt(total);
+
+        const tbody = document.getElementById('amortizationPreviewBody');
+        if (!tbody) return;
+        tbody.innerHTML = '';
+
+        let saldo = total;
+        const intPorCuota = Math.round(totalInterest / count);
+        const capPorCuota = Math.round(amount / count);
+        const daysStep = freq === 'Diaria' ? 1 : freq === 'Semanal' ? 7 : freq === 'Quincenal' ? 15 : 30;
+
+        for (let i = 1; i <= Math.min(count, 12); i++) {
+          saldo = Math.max(0, saldo - cuota);
+          const payDate = new Date();
+          payDate.setDate(payDate.getDate() + (i * daysStep));
+          const dateStr = payDate.toLocaleDateString('es-MX', { day: '2-digit', month: 'short' });
+
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td class="py-1 text-slate-400">${i}</td>
+            <td class="py-1">${dateStr}</td>
+            <td class="py-1 font-semibold text-white">${fmt(cuota)}</td>
+            <td class="py-1 text-sky-400">${fmt(intPorCuota)}</td>
+            <td class="py-1 text-emerald-400">${fmt(capPorCuota)}</td>
+            <td class="py-1 text-right">${fmt(saldo)}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+      },
+
+      handleCreateLoan(e) {
+        e.preventDefault();
+        const { state } = window.JASM.db;
+        const { fmt, todayISO, showToast } = window.JASM.utils;
+
+        const nombre = document.getElementById('loanClientName').value.trim();
+        const cobrador = document.getElementById('loanCobrador')?.value || 'Luis Mendoza';
+        const monto = parseFloat(document.getElementById('loanAmount').value);
+        const rate = parseFloat(document.getElementById('loanRate').value);
+        const count = parseInt(document.getElementById('loanInstallments').value, 10);
+        const freq = document.getElementById('loanFreq').value;
+
+        if (monto > state.cajaDisponible) {
+          showToast('Saldo insuficiente en caja para este desembolso.', 'error');
+          return;
+        }
+
+        const total = monto + (monto * (rate / 100));
+        const interesGen = monto * (rate / 100);
+        const cuota = Math.ceil(total / count);
+
+        state.capitalActivo += monto;
+        state.metaHoy += cuota;
+
+        const now = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+        const fechaApertura = new Date().toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        const refNum = 'JASM-' + Math.floor(1050 + Math.random() * 8900);
+
+        state.desembolsosRegistro.unshift({
+          id: Date.now(),
+          fecha: todayISO(),
+          hora: now,
+          cliente: nombre,
+          cobrador,
+          capital: monto,
+          interesProgramado: interesGen,
+          totalContratado: total,
+          estado: 'Al día'
+        });
+
+        state.clientes.unshift({
+          codigoRef: refNum,
+          fechaApertura,
+          nombre,
+          cobrador,
+          monto,
+          tasaTotal: rate,
+          cuotasTotales: count,
+          cuotasPagadas: 0,
+          saldo: total,
+          frecuencia: freq,
+          avance: 0,
+          estado: 'Al día',
+          score: 850,
+          scoreColor: 'Verde'
+        });
+
+        state.cuotasHoy.unshift({
+          id: Date.now() + 1,
+          cliente: nombre,
+          cobrador,
+          tel: '525500000000',
+          cuota,
+          mora: 0,
+          frecuencia: freq,
+          pagado: false,
+          atraso: '1ra Cuota',
+          tipo: 'hoy'
+        });
+
+        state.movimientosCaja.unshift({
+          hora: now,
+          concepto: `Préstamo otorgado: ${nombre} (Cobrador: ${cobrador} · Interés programado ${fmt(interesGen)})`,
+          tipo: 'Egreso',
+          monto
+        });
+
+        document.getElementById('newLoanForm').reset();
+        this.close('newLoanModal');
+        window.JASM.app.refreshAll();
+        showToast(`Crédito de ${fmt(monto)} otorgado a ${nombre}`, 'success');
+      },
+
+      handleRegisterExpense(e) {
+        e.preventDefault();
+        const { state } = window.JASM.db;
+        const { fmt, todayISO, showToast } = window.JASM.utils;
+
+        const tipo = document.getElementById('expenseType').value;
+        const concepto = document.getElementById('expenseConcept').value.trim();
+        const monto = parseFloat(document.getElementById('expenseAmount').value) || 0;
+        const cobrador = document.getElementById('expenseCobrador').value;
+        const autoriza = document.getElementById('expenseAuthorizer').value.trim();
+
+        if (monto <= 0 || monto > state.cajaDisponible) {
+          showToast('Monto inválido o superior al efectivo disponible en caja.', 'error');
+          return;
+        }
+
+        const now = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+        state.gastosRegistro.unshift({
+          id: Date.now(),
+          fecha: todayISO(),
+          hora: now,
+          tipo,
+          concepto,
+          monto,
+          cobrador,
+          autoriza
+        });
+
+        state.movimientosCaja.unshift({
+          hora: now,
+          concepto: `${tipo}: ${concepto} (${cobrador} · Aut: ${autoriza})`,
+          tipo: 'Egreso',
+          monto
+        });
+
+        document.getElementById('expenseForm').reset();
+        this.close('expenseModal');
+        window.JASM.app.refreshAll();
+        showToast(`${tipo} por ${fmt(monto)} registrado correctamente.`, 'success');
+      },
+
+      testClientPortalAccess() {
+        const { state } = window.JASM.db;
+        const { fmt } = window.JASM.utils;
+
+        const q = (document.getElementById('testClientQuery')?.value || '').trim().toLowerCase();
+        const resEl = document.getElementById('portalValidationResult');
+        if (!resEl) return;
+
+        resEl.classList.remove('hidden');
+        const found = state.clientes.find(c => c.nombre.toLowerCase().includes(q) && q.length >= 3);
+        if (found) {
+          resEl.className = 'text-xs text-emerald-400 font-medium pt-1';
+          resEl.textContent = `✓ Cliente verificado (${found.nombre}): Acceso concedido para crear su contraseña y ver su saldo de ${fmt(found.saldo)}.`;
+        } else {
+          resEl.className = 'text-xs text-rose-400 font-medium pt-1';
+          resEl.textContent = '✕ Acceso denegado: Este cliente no existe en el registro interno de JASM.';
+        }
+      }
+    };
+
+    // ==================== MÓDULO 11: APP ORQUESTADOR ====================
+    window.JASM.app = {
+      modules() {
+        return [
+          window.JASM.dashboard,
+          window.JASM.cobranza,
+          window.JASM.clientes,
+          window.JASM.balances,
+          window.JASM.caja
+        ];
+      },
+
+      init() {
+        const { refreshIcons } = window.JASM.utils;
+        refreshIcons();
+
+        const dateEl = document.getElementById('currentDateLabel');
+        if (dateEl) {
+          const options = { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
+          dateEl.textContent = new Date().toLocaleDateString('es-MX', options);
+        }
+
+        window.JASM.db.syncFinancialTotalsFromRecords();
+        this.modules().forEach(mod => {
+          if (mod && typeof mod.render === 'function') mod.render();
+        });
+
+        window.JASM.caja.evaluateSchedule(false);
+        setInterval(() => window.JASM.caja.evaluateSchedule(true), 30000);
+
+        this.bindShellEvents();
+      },
+
+      switchTab(tabId) {
+        ['dashboard', 'cobranza', 'clientes', 'balances', 'caja'].forEach(t => {
+          const viewEl = document.getElementById('view-' + t);
+          const navEl = document.getElementById('nav-' + t);
+          if (viewEl) viewEl.classList.add('hidden');
+          if (navEl) {
+            navEl.className = 'nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition';
+          }
+        });
+
+        const activeView = document.getElementById('view-' + tabId);
+        const activeNav = document.getElementById('nav-' + tabId);
+        if (activeView) activeView.classList.remove('hidden');
+        if (activeNav) {
+          activeNav.className = 'nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium bg-blue-600/15 text-sky-400 border border-sky-500/25 whitespace-nowrap transition';
+        }
+
+        const titles = {
+          dashboard: 'Resumen Ejecutivo',
+          cobranza: 'Cobranza del Día y Rutas',
+          clientes: 'Cartera Activa y Score Inteligente',
+          balances: 'Balances Financieros y Rentabilidad',
+          caja: 'Control de Caja y Cortes Diarios'
+        };
+        const titleEl = document.getElementById('pageTitle');
+        if (titleEl) titleEl.textContent = titles[tabId] || 'Resumen Ejecutivo';
+
+        const targetModule = window.JASM[tabId];
+        if (targetModule && typeof targetModule.refresh === 'function') {
+          targetModule.refresh();
+        }
+        window.JASM.utils.refreshIcons();
+      },
+
+      refreshAll() {
+        window.JASM.db.syncFinancialTotalsFromRecords();
+        this.modules().forEach(mod => {
+          if (mod && typeof mod.refresh === 'function') mod.refresh();
+        });
+      },
+
+      bindShellEvents() {
+        document.addEventListener('click', (e) => {
+          const isInsideView = e.target.closest('main > section');
+          if (isInsideView) return;
+
+          const tabTrigger = e.target.closest('[data-tab]');
+          if (tabTrigger) {
+            this.switchTab(tabTrigger.dataset.tab);
+            return;
+          }
+
+          const closeModalBtn = e.target.closest('[data-close-modal]');
+          if (closeModalBtn) {
+            window.JASM.modals.close(closeModalBtn.dataset.closeModal);
+            return;
+          }
+
+          const actionEl = e.target.closest('[data-action]');
+          if (!actionEl) return;
+
+          const action = actionEl.dataset.action;
+          if (action === 'open-new-loan') window.JASM.modals.openNewLoan();
+          if (action === 'copy-portal-link') {
+            window.JASM.utils.copyToClipboard('https://jasm-creditos.app/portal?org=JASM-MX', 'Enlace del Portal de Clientes copiado al portapapeles.');
+          }
+          if (action === 'validate-portal-client') window.JASM.modals.testClientPortalAccess();
+          if (action === 'print-document') window.print();
+          if (action === 'print-loan-statement') window.JASM.modals.printLoanStatement();
+        });
+
+        document.addEventListener('input', (e) => {
+          if (e.target.classList.contains('loan-sim-input')) {
+            window.JASM.modals.updateLoanPreview();
+          }
+        });
+
+        document.addEventListener('change', (e) => {
+          if (e.target.id === 'activeUserRole') {
+            window.JASM.db.state.userRole = e.target.value;
+            window.JASM.caja.updateUI();
+            window.JASM.utils.showToast(`Vista cambiada a rol: ${e.target.value}`, 'info');
+          } else if (e.target.classList.contains('loan-sim-input')) {
+            window.JASM.modals.updateLoanPreview();
+          }
+        });
+
+        document.addEventListener('submit', (e) => {
+          if (e.target.id === 'newLoanForm') {
+            window.JASM.modals.handleCreateLoan(e);
+          } else if (e.target.id === 'expenseForm') {
+            window.JASM.modals.handleRegisterExpense(e);
+          }
+        });
+      }
+    };
+
+    window.addEventListener('DOMContentLoaded', () => window.JASM.app.init());
+  </script>
+</body>
+</html>

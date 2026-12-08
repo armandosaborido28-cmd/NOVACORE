@@ -1,0 +1,8 @@
+body { background-color: #060B16; color: #F1F5F9; font-family: 'Inter', sans-serif; overflow-x: hidden; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #060B16; }
+::-webkit-scrollbar-thumb { background: #1E2D4A; border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: #2563EB; }
+.glass-card { background: linear-gradient(145deg, rgba(17, 28, 51, 0.92), rgba(12, 20, 38, 0.96)); border: 1px solid rgba(56, 189, 248, 0.12); box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6); transition: border-color 0.2s ease; }
+.glass-card:hover { border-color: rgba(56, 189, 248, 0.28); }
+@media print { body { background: #FFFFFF !important; color: #000000 !important; } aside, header, #toastContainer { display: none !important; } }
