@@ -65,7 +65,7 @@ const JasmCalc = (() => {
   function resumen(prestamos, pagos, hoy = hoyLocal()) {
     const e = prestamos.filter(p => p.fechaInicio <= hoy).map(p => ({ p, ...estado(p, pagos, hoy) }));
     const total = f => suma(e, x => cent(f(x))) / 100;
-    return {
+    return { crearPrestamo, estado, resumen, accionPorMora, hoyLocal };
       capitalActivo: total(x => x.p.capital - x.capitalCobrado),
       porCobrar: total(x => x.saldo),
       moraTotal: total(x => x.atrasado),
