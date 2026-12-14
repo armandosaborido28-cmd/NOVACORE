@@ -111,4 +111,3 @@ const JasmDB = {
     this.save();
   }
 };
-
