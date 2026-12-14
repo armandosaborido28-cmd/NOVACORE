@@ -10,7 +10,7 @@ const JasmCobranza = {
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="glass-card rounded-2xl p-5 lg:col-span-2 space-y-4">
           <div class="flex justify-between items-center"><h2 class="text-lg font-bold text-white">Cuotas Programadas</h2><input type="text" id="searchCobranza" placeholder="Buscar..." class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"></div>
-          <div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="border-b border-slate-800 text-[11px] uppercase text-slate-400"><th class="py-3 px-2">Cliente</th><th class="py-3 px-2">Cuota</th><th class="py-3 px-2">Mora</th><th class="py-3 px-2">Total</th><th class="py-3 px-2">Estatus</th><th class="py-3 px-2 text-right">Acción</th></tr></thead><tbody id="cobranzaTableBody" class="divide-y divide-slate-800/60 text-sm"></tbody></table></div>
+          <div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="border-b border-slate-800 text-[11px] uppercase text-slate-400"><th class="py-3 px-2">Cliente</th><th class="py-3 px-2">Pago diario</th><th class="py-3 px-2">Atraso</th><th class="py-3 px-2">Por cobrar</th><th class="py-3 px-2">Estatus</th><th class="py-3 px-2 text-right">Acción</th></tr></thead><tbody id="cobranzaTableBody" class="divide-y divide-slate-800/60 text-sm"></tbody></table></div>
         </div>
         <div class="glass-card rounded-2xl p-5 space-y-4">
           <h3 class="text-base font-bold text-white border-b border-slate-800 pb-2">Cuadre de Cobrador</h3>
@@ -24,6 +24,7 @@ const JasmCobranza = {
         </div>
       </div>`;
   },
+
   setFilter(f) {
     JasmDB.state.cobranzaFilter = f;
     ['todas', 'hoy', 'vencidas'].forEach(k => {
@@ -32,31 +33,66 @@ const JasmCobranza = {
     });
     this.render();
   },
+
+  cliente(id) {
+    return JasmDB.state.clientes.find(c => c.id === id)
+      || JasmDB.getDefaultState().clientes.find(c => c.id === id)
+      || { nombre: 'Cliente ' + id };
+  },
+
+  // Una sola lista: de aquí salen la tabla, la meta, lo recaudado y lo pendiente
+  filas() {
+    const hoy = JasmCalc.hoyLocal();
+    const pagos = JasmDB.state.pagos;
+    return JasmDB.state.prestamos.map(p => {
+      const e = JasmCalc.estado(p, pagos, hoy);
+      const deHoy = pagos.filter(x => x.prestamoId === p.id && x.fecha === hoy);
+      const cobradoHoy = deHoy.reduce((t, x) => t + Math.round(x.monto * 100), 0) / 100;
+      const antes = JasmCalc.estado(p, pagos.filter(x => x.fecha !== hoy), hoy);
+      return { p, e, cobradoHoy, meta: antes.cobrarHoy, nombre: this.cliente(p.clienteId).nombre };
+    }).filter(f => f.e.saldo > 0 || f.cobradoHoy > 0);
+  },
+
   registerPayment(id) {
     const s = JasmDB.state;
     if (!s.cajaAbierta) { JasmUtils.showToast('Caja cerrada: Pide al Director abrir caja.', 'error'); return; }
-    const item = s.cuotasHoy.find(c => c.id === id); if (!item || item.pagado) return;
-    const total = item.cuota + item.mora; const cap = Math.round(total * 0.8); const int = total - cap;
-    item.pagado = true; item.atraso = 'Cobrado';
-    s.cobradoHoy += total; s.capitalCobradoHoy += cap; s.interesCobradoHoy += int; s.cajaDisponible += total; s.interesesCobrados += int;
-    if (item.mora > 0) s.moraTotal = Math.max(0, s.moraTotal - item.mora);
+    const fila = this.filas().find(f => f.p.id === Number(id)); if (!fila) return;
+    const sugerido = fila.e.cobrarHoy || Math.min(fila.p.cuotas[0].monto, fila.e.saldo);
+    const texto = prompt('¿Cuánto pagó ' + fila.nombre + '?', sugerido);
+    if (texto === null) return;
+    const monto = Math.round(Number(texto.replace(/[$,\s]/g, '')) * 100) / 100;
+    const pago = JasmDB.registrarPago(fila.p.id, monto, JasmCalc.hoyLocal());
+    if (!pago) { JasmUtils.showToast('Monto no válido o mayor al saldo de ' + JasmUtils.fmt(fila.e.saldo), 'error'); return; }
+
+    const despues = JasmCalc.estado(fila.p, s.pagos);
+    const cap = Math.round((despues.capitalCobrado - fila.e.capitalCobrado) * 100) / 100;
+    const int = Math.round((monto - cap) * 100) / 100;
+    s.cobradoHoy += monto; s.capitalCobradoHoy += cap; s.interesCobradoHoy += int; s.cajaDisponible += monto; s.interesesCobrados += int;
+    const c = this.cliente(fila.p.clienteId);
     const now = JasmUtils.nowTime();
-    s.pagosReportadosHoy.unshift({ id: Date.now(), hora: now, cliente: item.cliente, cobrador: 'Luis Mendoza', capital: cap, interes: int, total, tel: item.tel, direccion: 'Ruta Centro', aval: 'Garantía', montoCredito: item.cuota * 10, saldoRestante: item.cuota * 5, score: '820 pts (Verde)' });
-    s.movimientosCaja.unshift({ hora: now, concepto: 'Cobro reportado: ' + item.cliente + ' (Luis Mendoza)', tipo: 'Ingreso', monto: total });
-    JasmDB.save(); JasmApp.refreshAll(); JasmUtils.showToast('Pago registrado: ' + JasmUtils.fmt(total), 'success');
+    s.pagosReportadosHoy.unshift({ id: Date.now(), hora: now, cliente: fila.nombre, cobrador: 'Luis Mendoza', capital: cap, interes: int, total: monto, tel: '—', direccion: 'Sin registrar', aval: 'Sin registrar', montoCredito: fila.p.capital, saldoRestante: despues.saldo, score: c.score ? c.score + ' pts (' + c.scoreColor + ')' : '—' });
+    s.movimientosCaja.unshift({ hora: now, concepto: 'Cobro reportado: ' + fila.nombre + ' (Luis Mendoza)', tipo: 'Ingreso', monto });
+    JasmDB.save(); JasmApp.refreshAll(); JasmUtils.showToast('Pago registrado: ' + JasmUtils.fmt(monto), 'success');
   },
+
   render() {
     const s = JasmDB.state; const fmt = JasmUtils.fmt;
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('cuadreAsignado', fmt(s.metaHoy)); set('cuadreRecaudado', fmt(s.cobradoHoy)); set('cuadrePendiente', fmt(Math.max(0, s.metaHoy - s.cobradoHoy)));
+    const filas = this.filas();
+    const suma = f => filas.reduce((t, x) => t + Math.round(f(x) * 100), 0) / 100;
+    set('cuadreAsignado', fmt(suma(f => f.meta)));
+    set('cuadreRecaudado', fmt(suma(f => f.cobradoHoy)));
+    set('cuadrePendiente', fmt(suma(f => f.e.cobrarHoy)));
     const tbody = document.getElementById('cobranzaTableBody'); if (!tbody) return;
     const q = (document.getElementById('searchCobranza')?.value || '').toLowerCase();
+    const limpio = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
     tbody.innerHTML = '';
-    s.cuotasHoy.filter(c => c.cliente.toLowerCase().includes(q) && (s.cobranzaFilter === 'todas' || (s.cobranzaFilter === 'hoy' ? c.pagado : !c.pagado))).forEach(item => {
-      const total = item.cuota + item.mora;
+    filas.filter(f => f.nombre.toLowerCase().includes(q) && (s.cobranzaFilter === 'todas' || (s.cobranzaFilter === 'hoy' ? f.cobradoHoy > 0 : f.e.cobrarHoy > 0))).forEach(f => {
+      const estatus = f.e.diasAtraso ? f.e.diasAtraso + ' días · ' + f.e.accion : f.e.cobrarHoy ? 'Cobrar hoy' : 'Al corriente';
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td class="py-3 px-2 font-bold text-white text-xs">${item.cliente}</td><td class="py-3 px-2 text-xs text-slate-300">${fmt(item.cuota)}</td><td class="py-3 px-2 text-xs text-rose-400">${fmt(item.mora)}</td><td class="py-3 px-2 text-xs font-bold text-white">${fmt(total)}</td><td class="py-3 px-2 text-xs">${item.atraso}</td><td class="py-3 px-2 text-right">${item.pagado ? '<span class="text-xs text-slate-500">Liquidado</span>' : '<button type="button" data-pay-id="' + item.id + '" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Cobrar</button>'}</td>`;
+      tr.innerHTML = `<td class="py-3 px-2 font-bold text-white text-xs">${limpio(f.nombre)}</td><td class="py-3 px-2 text-xs text-slate-300">${fmt(f.p.cuotas[0].monto)}</td><td class="py-3 px-2 text-xs text-rose-400">${fmt(f.e.atrasado)}</td><td class="py-3 px-2 text-xs font-bold text-white">${fmt(f.e.cobrarHoy)}</td><td class="py-3 px-2 text-xs">${estatus}</td><td class="py-3 px-2 text-right">${f.e.saldo > 0 ? '<button type="button" data-pay-id="' + f.p.id + '" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Cobrar</button>' : '<span class="text-xs text-slate-500">Liquidado</span>'}</td>`;
       tbody.appendChild(tr);
     });
   }
 };
+
