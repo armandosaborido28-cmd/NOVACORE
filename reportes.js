@@ -1,15 +1,19 @@
 // ==================== MÓDULO 9: REPORTES ====================
+window.JASM = window.JASM || {};
 window.JASM.reportes = {
   copySummaryToClipboard() {
-    const { state } = window.JASM.db;
-    const { fmt, copyToClipboard } = window.JASM.utils;
+    const { state } = window.JASM.db || {};
+    const { fmt, copyToClipboard } = window.JASM.utils || {};
+    if (!state || !fmt || !copyToClipboard) return;
 
     const text = `JASM Microcréditos - Resumen Detallado de Caja\nSaldo Inicial: ${fmt(state.saldoInicialCaja)}\nRecaudación Confirmada Hoy: ${fmt(state.cobradoHoy)} (Capital: ${fmt(state.capitalCobradoHoy)} | Interés: ${fmt(state.interesCobradoHoy)})\nPrestado Hoy: ${fmt(state.prestadoHoy)} (Interés programado: ${fmt(state.interesGeneradoHoy)} | Total: ${fmt(state.prestadoHoy + state.interesGeneradoHoy)})\nSaldo Final en Caja: ${fmt(state.cajaDisponible)}`;
     copyToClipboard(text, 'Resumen detallado de caja copiado al portapapeles.');
   },
 
   exportBalancesExcel() {
-    const { todayISO, downloadExcelHtml, showToast } = window.JASM.utils;
+    const { todayISO, downloadExcelHtml, showToast } = window.JASM.utils || {};
+    if (!todayISO || !downloadExcelHtml || !showToast) return;
+
     const getTxt = (id) => document.getElementById(id)?.textContent || '$0';
 
     const summaryTable = `
@@ -37,16 +41,20 @@ window.JASM.reportes = {
   },
 
   exportBalancesPDF() {
-    const { showToast } = window.JASM.utils;
-    showToast('Preparando vista PDF del Balance para guardar o imprimir...', 'info');
+    const { showToast } = window.JASM.utils || {};
+    if (showToast) {
+      showToast('Preparando vista PDF del Balance para guardar o imprimir...', 'info');
+    }
     setTimeout(() => window.print(), 250);
   },
 
   exportCajaCorteExcel() {
-    const data = window.JASM.caja.recalculateCorte();
+    const data = window.JASM.caja?.recalculateCorte?.();
     if (!data) return;
 
-    const { fmt, todayISO, downloadExcelHtml, showToast } = window.JASM.utils;
+    const { fmt, todayISO, downloadExcelHtml, showToast } = window.JASM.utils || {};
+    if (!fmt || !todayISO || !downloadExcelHtml || !showToast) return;
+
     const contado = document.getElementById('corteEfectivoContadoInput')?.value || '0';
     const entrega = document.getElementById('corteQuienEntrega')?.value || '';
     const recibe = document.getElementById('corteQuienRecibe')?.value || '';
@@ -73,8 +81,10 @@ window.JASM.reportes = {
   },
 
   exportCajaCortePDF() {
-    const { showToast } = window.JASM.utils;
-    showToast('Preparando reporte PDF de Cierre de Caja...', 'info');
+    const { showToast } = window.JASM.utils || {};
+    if (showToast) {
+      showToast('Preparando reporte PDF de Cierre de Caja...', 'info');
+    }
     setTimeout(() => window.print(), 250);
   }
 };
