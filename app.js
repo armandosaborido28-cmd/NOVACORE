@@ -74,6 +74,7 @@ const JasmApp = {
       const tab = e.target.closest('[data-tab]'); if (tab) { this.switchTab(tab.dataset.tab); return; }
       const sub = e.target.closest('[data-subfilter]'); if (sub) { JasmCobranza.setFilter(sub.dataset.subfilter); return; }
       const pay = e.target.closest('[data-pay-id]'); if (pay) { JasmCobranza.registerPayment(Number(pay.dataset.payId)); return; }
+      const stmt = e.target.closest('[data-statement-id]'); if (stmt) { JasmModals.openLoanStatement(stmt.dataset.statementId); return; }
       const cli = e.target.closest('[data-client-payment-id]'); if (cli) { JasmModals.openClientDetail(cli.dataset.clientPaymentId); return; }
       const cls = e.target.closest('[data-close-modal]'); if (cls) { JasmModals.close(cls.dataset.closeModal); return; }
       const act = e.target.closest('[data-action]');
@@ -85,7 +86,7 @@ const JasmApp = {
         if (a === 'open-portal') JasmModals.open('portalLinkModal');
         if (a === 'copy-portal-link') JasmUtils.copyText('https://jasm-creditos.app/portal?org=JASM-MX');
         if (a === 'validate-portal-client') JasmModals.validatePortalClient();
-        if (a === 'print-document') window.print();
+        if (a === 'print-document' || a === 'print-loan-statement') window.print();
         if (a === 'toggle-caja-director') JasmCaja.toggleManualDirector();
         if (a === 'reset-caja-schedule') JasmCaja.resetSchedule();
         if (a === 'copy-caja-summary') JasmCaja.copySummary();

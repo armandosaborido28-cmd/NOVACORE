@@ -58,6 +58,50 @@ const JasmModals = {
     document.getElementById('cdUltimoPago').textContent = JasmUtils.fmt(p.total);
     this.open('clientDetailModal');
   },
+  openLoanStatement(clienteId) {
+    const s = JasmDB.state, hoy = JasmCalc.hoyLocal(), fmt = JasmUtils.fmt;
+    const cliente = s.clientes.find(c => c.id === Number(clienteId)); if (!cliente) return;
+    const prestamos = s.prestamos.filter(p => p.clienteId === cliente.id);
+    const p = prestamos[prestamos.length - 1];
+    if (!p) { JasmUtils.showToast('Este cliente aún no tiene préstamo.', 'error'); return; }
+    const e = JasmCalc.estado(p, s.pagos, hoy);
+    const cal = JasmCalc.calificar(cliente.id, s.prestamos, s.pagos, hoy);
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    const pagos = s.pagos.filter(x => x.prestamoId === p.id).sort((a,b) => a.fecha < b.fecha ? -1 : 1);
+    const ratioCap = p.total ? p.capital / p.total : 1;
+    let acumulado = 0;
+    const filasPagos = pagos.map(x => { acumulado += x.monto; const cap = x.monto * ratioCap;
+      return '<tr><td class="py-1.5 px-2.5">' + x.fecha + '</td><td class="py-1.5 px-2.5">' + fmt(cap) + '</td><td class="py-1.5 px-2.5">' + fmt(x.monto - cap) + '</td><td class="py-1.5 px-2.5">$0</td><td class="py-1.5 px-2.5">$0</td><td class="py-1.5 px-2.5 font-bold">' + fmt(x.monto) + '</td><td class="py-1.5 px-2.5 text-right">' + fmt(Math.max(0, p.total - acumulado)) + '</td></tr>'; }).join('');
+    let debido = 0, balance = p.total;
+    const filasAmort = p.cuotas.map(q => { debido += q.monto; balance -= q.monto; const cap = q.monto * ratioCap;
+      const estado = e.pagado >= debido - 0.005 ? 'Pagada' : q.fecha < hoy ? 'Vencida' : 'Pendiente';
+      return '<tr><td class="py-1.5 px-2.5">' + q.num + '</td><td class="py-1.5 px-2.5">' + q.fecha + '</td><td class="py-1.5 px-2.5">' + fmt(cap) + '</td><td class="py-1.5 px-2.5">' + fmt(q.monto - cap) + '</td><td class="py-1.5 px-2.5 font-bold">' + fmt(q.monto) + '</td><td class="py-1.5 px-2.5">' + fmt(Math.max(0, balance)) + '</td><td class="py-1.5 px-2.5 text-right font-bold">' + estado + '</td></tr>'; }).join('');
+    const pendientes = p.cuotas.filter(q => q.fecha >= hoy).length;
+    set('stmtFechaEmision', 'Emitido: ' + hoy);
+    set('stmtClienteNombre', cliente.nombre);
+    set('stmtCuotasPendientesBadge', pendientes + ' Cuotas pendientes');
+    set('stmtCodigo', 'JASM-' + String(p.id).padStart(3, '0'));
+    set('stmtCapitalActual', fmt(Math.max(0, p.capital - e.capitalCobrado)));
+    const proxima = p.cuotas.find(q => q.fecha >= hoy);
+    set('stmtProximoPago', proxima ? proxima.fecha : 'Liquidado');
+    set('stmtBalancePendiente', fmt(e.saldo));
+    set('stmtFechaApertura', p.fechaInicio);
+    set('stmtCapitalInicial', fmt(p.capital));
+    set('stmtTotalPorSaldar', fmt(p.total));
+    set('stmtCuotasProgreso', p.cuotas.filter(q => q.fecha < hoy).length + '/' + p.cuotas.length);
+    set('stmtTasaInteres', Math.round((p.tasa || 0) * 100) + '%');
+    set('stmtModalidad', (p.modalidad || '').toUpperCase());
+    set('stmtParcialPendiente', fmt(e.atrasado));
+    set('stmtScore', cal.nivel === 'N' ? 'Sin historial' : cal.pts + ' pts · Nivel ' + cal.nivel);
+    set('stmtCobradorLabel', 'Cobrador: ' + (cliente.cobrador || JasmDB.quien()));
+    set('stmtTotalCapPagado', fmt(e.capitalCobrado));
+    set('stmtTotalIntPagado', fmt(e.interesCobrado));
+    set('stmtTotalMoraPagada', fmt(0));
+    set('stmtTotalGeneralPagado', fmt(e.pagado));
+    document.getElementById('stmtPagosBody').innerHTML = filasPagos || '<tr><td colspan="7" class="py-3 px-2.5 text-center text-slate-400">Sin pagos registrados</td></tr>';
+    document.getElementById('stmtAmortizacionBody').innerHTML = filasAmort;
+    this.open('loanStatementModal');
+  },
   validatePortalClient() {
     const q = (document.getElementById('testClientQuery')?.value || '').trim().toLowerCase();
     const res = document.getElementById('portalValidationResult'); if (!res) return; res.classList.remove('hidden');
