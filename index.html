@@ -1,2497 +1,483 @@
 <!DOCTYPE html>
-<html lang="en">
-<head><style data-metaai-safe-area>:root { scroll-padding-top: var(--safe-area-scroll-padding-top, 0px); }
-[data-safe-area-inset-root]::before {
-  background: inherit;
-  content: "";
-  height: var(--safe-area-inset-top, 0px);
-  inset: 0 0 auto;
-  pointer-events: none;
-  position: fixed;
-  z-index: 2147483647;
-}
-</style><script data-metaai-safe-area-runtime>// (c) Meta Platforms, Inc. and affiliates. Confidential and proprietary.
-
-(() => {
-  const params = new URLSearchParams(window.location.search);
-  const rawInset = params.get('top_inset_px');
-  const parsedInset = rawInset !== null && /^\d+$/.test(rawInset)
-    ? Number(rawInset)
-    : 0;
-  const topInset = params.get('has_top_banner') === '1'
-    ? Math.min(parsedInset, 256)
-    : 0;
-  document.documentElement.style.setProperty('--safe-area-inset-top', `${topInset}px`);
-  document.documentElement.style.setProperty('--safe-area-scroll-padding-top', `${topInset}px`);
-
-  function observeNavigation() {
-    const root = document.getElementById('root');
-    if (root === null) return;
-    const observed = new Set();
-    let scheduled = false;
-
-    function syncScrollPadding() {
-      const elements = new Set(root.querySelectorAll('[data-safe-area-sticky-top]'));
-      for (const element of observed) {
-        if (!elements.has(element)) {
-          resizeObserver.unobserve(element);
-          observed.delete(element);
-        }
-      }
-      for (const element of elements) {
-        if (!observed.has(element)) {
-          resizeObserver.observe(element);
-          observed.add(element);
-        }
-      }
-      let padding = topInset;
-      for (const element of elements) {
-        const style = window.getComputedStyle(element);
-        if (style.position !== 'sticky' && style.position !== 'fixed') continue;
-        const top = Number.parseFloat(style.top);
-        if (Number.isFinite(top)) {
-          padding = Math.max(padding, top + element.getBoundingClientRect().height);
-        }
-      }
-      document.documentElement.style.setProperty(
-        '--safe-area-scroll-padding-top', `${Math.ceil(padding)}px`,
-      );
-    }
-
-    function scheduleUpdate() {
-      if (scheduled) return;
-      scheduled = true;
-      queueMicrotask(() => {
-        scheduled = false;
-        syncScrollPadding();
-      });
-    }
-
-    const resizeObserver = new ResizeObserver(scheduleUpdate);
-    const mutationObserver = new MutationObserver(scheduleUpdate);
-    mutationObserver.observe(root, {
-      attributeFilter: ['class', 'data-safe-area-sticky-top', 'hidden', 'style'],
-      attributes: true,
-      childList: true,
-      subtree: true,
-    });
-    window.addEventListener('resize', scheduleUpdate);
-    scheduleUpdate();
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', observeNavigation, {once: true});
-  } else {
-    observeNavigation();
-  }
-})();
-</script><script data-metaai-records-guard>// (c) Meta Platforms, Inc. and affiliates. Confidential and proprietary.
-
-// When the records API rejects a write because the app is at its record
-// limit, this page answers the next writes itself with the same rejection.
-// The answers come after a delay, under an exponential backoff, and one probe
-// write goes to the network per backoff window. A new record that the API
-// accepts, or a delete that removes a record, ends the backoff. The backoff
-// also ends when a write comes 60 s or more after the last window, and no probe
-// from the last 60 s is in flight. The state is in memory only.
-//
-// The compiled-HTML contract checks (`stateful_crud_contract.rs` and
-// `stateful_hosted_release.rs`) read this file as part of the app. So it must
-// not contain a quoted records action, a browser storage API, the JSON request
-// header or encoder, a quoted POST method, a collection argument, or a name
-// bound to a quoted word. It must also not call a network function with a
-// quoted URL.
-(() => {
-  const nativeFetch = window.fetch;
-  if (typeof nativeFetch !== 'function') return;
-  const NativeRequest = window.Request;
-  const NativeResponse = window.Response;
-  const NativeURL = window.URL;
-  const NativePromise = window.Promise;
-  const parseJson = JSON.parse;
-  const reflectApply = Reflect.apply;
-  const startTimer = window.setTimeout.bind(window);
-  const stopTimer = window.clearTimeout.bind(window);
-  const monotonicNow = window.performance.now.bind(window.performance);
-
-  const CAPACITY_STATUS = 409;
-  const CAPACITY_BODY = '{"error":"artifact record limit reached"}';
-  const FIRST_WINDOW_MS = 1000;
-  const MAX_WINDOW_MS = 60000;
-  const LOCAL_ANSWER_DELAY_MS = 500;
-  const MAX_TRACKED_RECORDS = 2048;
-  const actionName = operation => ['records', operation].join('.');
-  const CREATE = actionName('create');
-  const PUT = actionName('put');
-  const GET = actionName('get');
-  const LIST = actionName('list');
-  const DELETE = actionName('delete');
-  const OBSERVED_ACTIONS = [CREATE, PUT, GET, LIST, DELETE];
-  const POST_METHOD = ['PO', 'ST'].join('');
-  const LOCAL_HEADERS = [
-    [['content', 'type'].join('-'), ['application', 'json'].join('/') + '; charset=utf-8'],
-    ['cache-control', 'no-store'],
-    ['x-metaai-records-guard', 'capacity'],
-  ];
-
-  // `epoch` changes when a window opens or closes. A rejected or accepted write
-  // that was sent in an earlier epoch does not change the window, so the writes
-  // that were in flight when the limit was reached count as one rejection.
-  let streak = 0;
-  let windowEndsAt = 0;
-  let epoch = 0;
-  let activeProbe = null;
-  const knownIds = new Set();
-  const knownKeys = new Map();
-
-  function recordKey(collection, value) {
-    return `${collection}\n${value}`;
-  }
-
-  function rememberId(collection, id) {
-    if (typeof id !== 'string') return;
-    const key = recordKey(collection, id);
-    knownIds.delete(key);
-    knownIds.add(key);
-    if (knownIds.size > MAX_TRACKED_RECORDS) knownIds.delete(knownIds.values().next().value);
-  }
-
-  // `savedId` is null when the outcome of the write is unknown. Then the key
-  // keeps the id that an earlier answer saved.
-  function rememberIdempotencyKey(collection, idempotencyKey, savedId) {
-    if (typeof idempotencyKey !== 'string') return;
-    const key = recordKey(collection, idempotencyKey);
-    const id = savedId ?? knownKeys.get(key) ?? null;
-    knownKeys.delete(key);
-    knownKeys.set(key, id);
-    if (knownKeys.size > MAX_TRACKED_RECORDS) knownKeys.delete(knownKeys.keys().next().value);
-  }
-
-  function forgetRecord(savedId) {
-    knownIds.delete(savedId);
-    for (const [idempotencyKey, keySavedId] of knownKeys) {
-      if (keySavedId === savedId) knownKeys.delete(idempotencyKey);
-    }
-  }
-
-  function forgetId(collection, id) {
-    if (typeof id === 'string') forgetRecord(recordKey(collection, id));
-  }
-
-  function targetsActions(input, init) {
-    const isRequest = input instanceof NativeRequest;
-    const method = init?.method ?? (isRequest ? input.method : 'GET');
-    if (String(method).toUpperCase() !== POST_METHOD) return false;
-    const base = window.location.href;
-    const url = isRequest ? input.url : String(input);
-    return new NativeURL(url, base).href === new NativeURL('actions', base).href;
-  }
-
-  // Returns the body text, a promise of it for a Request body, or null when
-  // the body cannot be JSON text.
-  function requestBody(input, init) {
-    const body = init?.body;
-    if (body !== undefined && body !== null) return typeof body === 'string' ? body : null;
-    return input instanceof NativeRequest ? input.clone().text() : null;
-  }
-
-  function requestSignal(input, init) {
-    if (init !== undefined && init !== null && init.signal !== undefined) return init.signal;
-    return input instanceof NativeRequest ? input.signal : null;
-  }
-
-  function parseAction(text) {
-    let payload;
-    try {
-      payload = parseJson(text);
-    } catch {
-      return null;
-    }
-    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return null;
-    const name = payload.action;
-    if (!OBSERVED_ACTIONS.includes(name)) return null;
-    const args = payload.args ?? {};
-    if (typeof args !== 'object' || Array.isArray(args)) return null;
-    const collection = args.collection ?? 'items';
-    if (typeof collection !== 'string') return null;
-    return {name, args, collection};
-  }
-
-  function isWrite(action) {
-    return action.name === CREATE || action.name === PUT;
-  }
-
-  // The records API accepts these writes at the limit when their record
-  // exists: a create that replays a known idempotency key, and a put to a known
-  // record. A key or id is known when this page saw its record saved, or sent
-  // it in a write whose outcome is unknown.
-  function mayStillSucceed(action) {
-    if (action.name === CREATE) {
-      const idempotencyKey = action.args.idempotency_key;
-      return typeof idempotencyKey === 'string'
-        && knownKeys.has(recordKey(action.collection, idempotencyKey));
-    }
-    const id = action.args.id;
-    return typeof id === 'string' && knownIds.has(recordKey(action.collection, id));
-  }
-
-  function rememberUnknownOutcome(action) {
-    if (action.name === CREATE) {
-      rememberIdempotencyKey(action.collection, action.args.idempotency_key, null);
-    } else {
-      rememberId(action.collection, action.args.id);
-    }
-  }
-
-  // The API rejects a known key or id for capacity only when its record does
-  // not exist.
-  function revokeExemption(action) {
-    if (action.name === PUT) {
-      forgetId(action.collection, action.args.id);
-      return;
-    }
-    const key = recordKey(action.collection, action.args.idempotency_key);
-    const savedId = knownKeys.get(key);
-    knownKeys.delete(key);
-    if (typeof savedId === 'string') forgetRecord(savedId);
-  }
-
-  // A probe that never settles stops holding writes back after the longest
-  // window.
-  function windowIsOpen(time) {
-    if (time < windowEndsAt) return true;
-    return activeProbe !== null && time - activeProbe.startedAt < MAX_WINDOW_MS;
-  }
-
-  function openWindow(sentEpoch) {
-    if (sentEpoch !== epoch) return;
-    streak += 1;
-    windowEndsAt = monotonicNow() + Math.min(MAX_WINDOW_MS, FIRST_WINDOW_MS * 2 ** (streak - 1));
-    epoch += 1;
-  }
-
-  function closeWindow() {
-    if (streak === 0) return;
-    streak = 0;
-    windowEndsAt = 0;
-    activeProbe = null;
-    epoch += 1;
-  }
-
-  // The delay keeps an awaited retry loop from running on every microtask.
-  function answerLocally(signal) {
-    return new NativePromise((resolve, reject) => {
-      if (signal?.aborted) {
-        reject(signal.reason);
-        return;
-      }
-      let timer = 0;
-      const abort = () => {
-        stopTimer(timer);
-        reject(signal.reason);
-      };
-      timer = startTimer(() => {
-        signal?.removeEventListener('abort', abort);
-        resolve(new NativeResponse(CAPACITY_BODY, {status: CAPACITY_STATUS, headers: LOCAL_HEADERS}));
-      }, LOCAL_ANSWER_DELAY_MS);
-      signal?.addEventListener('abort', abort, {once: true});
-    });
-  }
-
-  function responseData(text) {
-    try {
-      const payload = parseJson(text);
-      return payload !== null && typeof payload === 'object' ? payload.data : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  function track(action, data) {
-    const collection = action.collection;
-    switch (action.name) {
-      case LIST:
-        if (Array.isArray(data?.records)) {
-          for (const record of data.records) rememberId(collection, record?.id);
-        }
-        return;
-      case DELETE:
-        if (data === true) {
-          forgetId(collection, action.args.id);
-          closeWindow();
-        }
-        return;
-      case CREATE:
-        if (typeof data?.id === 'string') {
-          rememberIdempotencyKey(collection, action.args.idempotency_key, recordKey(collection, data.id));
-        }
-        rememberId(collection, data?.id);
-        return;
-      default:
-        rememberId(collection, data?.id);
-    }
-  }
-
-  async function observe(action, response, sent) {
-    try {
-      const status = response.status;
-      const succeeded = status >= 200 && status < 300;
-      // A write that the API accepts only below the limit proves free space.
-      if (succeeded && isWrite(action) && !sent.mayStillSucceed && sent.epoch === epoch) {
-        closeWindow();
-      }
-      const capacityCandidate = status === CAPACITY_STATUS && isWrite(action);
-      if (!succeeded && !capacityCandidate) return;
-      const text = await response.clone().text();
-      if (succeeded) {
-        track(action, responseData(text));
-      } else if (text === CAPACITY_BODY) {
-        if (sent.mayStillSucceed) revokeExemption(action);
-        openWindow(sent.epoch);
-      }
-    } finally {
-      if (sent.probe !== null && activeProbe === sent.probe) activeProbe = null;
-    }
-  }
-
-  function handle(action, send, signal) {
-    if (action === null) return send();
-    const sent = {epoch, mayStillSucceed: false, probe: null};
-    if (isWrite(action)) {
-      sent.mayStillSucceed = mayStillSucceed(action);
-      if (streak > 0 && !sent.mayStillSucceed) {
-        const time = monotonicNow();
-        if (windowIsOpen(time)) return answerLocally(signal);
-        if (time - windowEndsAt < MAX_WINDOW_MS) {
-          activeProbe = {startedAt: time};
-          sent.probe = activeProbe;
-        } else {
-          // Another client or the agent can free space where this page cannot
-          // see it. So after a quiet period the write goes out as a normal write.
-          closeWindow();
-          sent.epoch = epoch;
-        }
-      }
-    }
-    return send().then(
-      response => observe(action, response, sent).then(() => response, () => response),
-      error => {
-        if (sent.probe !== null && activeProbe === sent.probe) activeProbe = null;
-        // A write that fails or is aborted after it is sent can still save its
-        // record.
-        if (isWrite(action)) rememberUnknownOutcome(action);
-        throw error;
-      },
-    );
-  }
-
-  function guardedFetch(input, init) {
-    const self = this;
-    const args = arguments;
-    const send = () => reflectApply(nativeFetch, self, args);
-    let body;
-    let signal;
-    try {
-      if (!targetsActions(input, init)) return send();
-      body = requestBody(input, init);
-      signal = requestSignal(input, init);
-    } catch {
-      return send();
-    }
-    if (body === null) return send();
-    if (typeof body === 'string') return handle(parseAction(body), send, signal);
-    return body.then(text => handle(parseAction(text), send, signal), () => send());
-  }
-
-  try {
-    window.fetch = guardedFetch;
-  } catch {
-    // A page that made the network function read-only keeps its own function.
-  }
-})();
-</script><script data-metaai-app-links>(()=>{var at=Object.defineProperty;var r=(t,n)=>at(t,"name",{value:n,configurable:!0});(()=>{const t=window.open,n=window.fetch,o=HTMLAnchorElement.prototype.click,i=window.Worker,l=window.AbortController,a=URL.createObjectURL.bind(URL),c=Event.prototype.preventDefault,f=Event.prototype.stopPropagation,p=Event.prototype.stopImmediatePropagation,P=Object.getOwnPropertyDescriptor(Event.prototype,"defaultPrevented").get,k=Object.getOwnPropertyDescriptor(Event.prototype,"cancelBubble"),u="/__metaai/blobs/",C="/assets/_metaai/pdfjs-5.4.296/",M=100,L=16777216,y=32*1024*1024,h=4e3,g=new WeakMap,A=new WeakSet,d=[];let s=null,x=null,w=null,m=null,b=null;function v(t){if(typeof t!="string"||t.trim()==="")return null;let e;try{e=new URL(t,document.baseURI)}catch{return null}return(e.protocol==="http:"||e.protocol==="https:")&&e.origin===window.location.origin?e:null}r(v,"sameAppUrl");function $(t){const e=t.trim(),n=e.toLowerCase();return n===""||n==="_self"||n==="_parent"||n==="_top"?!1:![...document.getElementsByName(e)].some(t=>/^(IFRAME|OBJECT|EMBED)$/.test(t.tagName))}r($,"opensNewContext");function H(t){return/^\/(__metaai|api|assets)\//.test(t.pathname)}r(H,"isFileRoute");function I(t){const e=new URL(window.location.href);return t.hash!==""&&!/^#!?\//.test(t.hash)&&t.pathname===e.pathname&&t.search===e.search}r(I,"samePage");function N(t){return(t.querySelector("img[alt]")?.getAttribute("alt")||t.getAttribute("aria-label")||t.textContent||"").trim().slice(0,200)}r(N,"labelFor");function E(t,e){const n=document.createElement(t);return n.style.cssText=e,n}r(E,"styled");function B(t){const e=Uint8Array.from(atob(t.replace(/-/g,"+").replace(/_/g,"/")),t=>t.charCodeAt(0));return new TextDecoder("utf-8",{fatal:!0}).decode(e)}r(B,"textOf");function W(t){let e={disposition:t.searchParams.get("disposition")};try{const n=t.searchParams.get("token");n&&t.pathname.startsWith(u)&&(e=JSON.parse(B(n.split(".")[0]))||e)}catch{}return e.disposition==="attachment"}r(W,"isAttachment");function _(){try{const t=document.querySelectorAll(":modal");return t[t.length-1]||document.body}catch{return document.body}}r(_,"layerHost");function z(t,e){m===null&&(m=E("div","position:fixed;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;"),m.setAttribute("role","status"),m.setAttribute("data-metaai-link-status","")),m.parentNode!==e&&e.append(m);const n=m;n.textContent="",window.setTimeout(()=>{n.textContent=t},100)}r(z,"announce");function V(){x?.remove();const t=_();w?.isConnected||(w=document.createElement("style"),w.textContent="[data-metaai-link-note]::backdrop{display:none!important;background:none!important;backdrop-filter:none!important}",(document.head||document.documentElement).append(w));const e="This app cannot open its pages in a new tab.",n=E("div","position:fixed;inset:auto 16px calc(var(--safe-area-inset-bottom, 0px) + 24px);z-index:2147483647;box-sizing:border-box;width:auto;height:auto;max-width:360px;margin:0 auto;padding:12px 16px;border:0;border-radius:10px;background:rgba(17,17,17,0.92);color:#fff;font:400 14px/1.4 system-ui,sans-serif;text-align:center;overflow:visible;pointer-events:none;");n.setAttribute("data-metaai-link-note",""),n.setAttribute("aria-hidden","true"),n.textContent=e;const o=typeof n.showPopover=="function";o&&n.setAttribute("popover","manual"),t.append(n),o&&n.showPopover(),x=n,z(e,t),window.setTimeout(()=>{n.remove(),x===n&&(x=null)},h)}r(V,"showNote");function q(t){for(const e of t)if(!(!(e instanceof Element)||e===document.body||!e.isConnected||typeof e.focus!="function")&&(e.focus({preventScroll:!0}),document.activeElement===e))return}r(q,"focusBack");function R(){if(s===null)return;const{root:t,opener:e,before:n,release:o}=s;s=null,t.open&&t.close(),t.remove();try{o?.()}catch{}q([e,n,...d.slice().reverse()])}r(R,"closeViewer");function T(t){const e=E("p","margin:0;font:400 15px/1.4 system-ui,sans-serif;text-align:center;");return e.textContent=t,e}r(T,"viewerMessage");function U(t){const e=Math.min(t.length-4,1024);for(let n=0;n<e;n++)if(t[n]===37&&t[n+1]===80&&t[n+2]===68&&t[n+3]===70&&t[n+4]===45)return!0;return!1}r(U,"isPdf");function j(t,e){const n=new Uint8Array(e);let o=0;for(const e of t)n.set(e,o),o+=e.length;return n}r(j,"joined");async function K(t){if(!t.body){const e=new Uint8Array(await t.arrayBuffer());if(e.length>y)throw new Error("The file is too large to show.");return U(e)?e:null}const e=t.body.getReader(),n=[];let o=0,i=!1;for(;;){const{done:t,value:l}=await e.read();if(t)break;if(n.push(l),o+=l.length,o>y)throw e.cancel().catch(()=>{}),new Error("The file is too large to show.");if(!i&&o>=1028){if(!U(j(n,o)))return e.cancel().catch(()=>{}),null;i=!0}}const l=j(n,o);return i||U(l)?l:null}r(K,"pdfBytes");function J(){if(b===null){const t=new URL(C,window.location.href).href;b=Promise.all([import(`${t}pdf.min.mjs`),Reflect.apply(n,window,[`${t}pdf.worker.min.mjs`]).then(t=>{if(!t.ok)throw new Error("The pdf.js worker is missing.");return t.blob()})]).then(([e,n])=>({pdfjs:e,base:t,workerUrl:a(new Blob([n],{type:"text/javascript"}))})),b.catch(()=>{b=null})}return b}r(J,"loadPdfLibrary");async function Y(t,o,a,c){if(s?.root!==o)return;const f=new l;s.release=()=>f.abort();const p=await Reflect.apply(n,window,[t,{signal:f.signal}]);if(!p.ok)throw new Error("The file is not available.");const P=await K(p);if(P===null)throw new Error("The file is not a PDF.");const{pdfjs:k,base:u,workerUrl:C}=await J();if(s?.root!==o)return;const y=new i(C,{type:"module"}),h=new k.PDFWorker({port:y}),g=k.getDocument({data:P,worker:h,isEvalSupported:!1,wasmUrl:`${u}wasm/`});let A=null;s.release=()=>{A?.disconnect(),g.destroy().finally(()=>{h.destroy(),y.terminate()})};const d=await g.promise;if(s?.root!==o)return;let x={width:612,height:792};try{x=(await d.getPage(1)).getViewport({scale:1})}catch{}if(s?.root!==o)return;const w=E("div","flex:1 1 auto;min-height:0;box-sizing:border-box;width:100%;max-width:820px;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;");w.tabIndex=0,w.setAttribute("role","region"),w.setAttribute("aria-label",c||"PDF");const m=new Map,b=Math.min(d.numPages,M);for(let t=1;t<=b;t++){const e=E("canvas",`display:block;box-sizing:border-box;width:100%;aspect-ratio:${x.width} / ${x.height};margin:0 0 12px;background:#fff;border-radius:2px;`);e.setAttribute("role","img"),e.setAttribute("aria-label",`Page ${t} of ${d.numPages}`),m.set(e,{number:t,busy:!1,drawing:null,drawn:!1,failed:!1,near:!1}),w.append(e)}d.numPages>b&&w.append(T(`This viewer shows the first ${b} of ${d.numPages} pages.`));const v=r(async(t,e)=>{if(!(e.busy||e.drawn||e.failed)){e.busy=!0;try{const n=await d.getPage(e.number);if(!e.near)return;const o=n.getViewport({scale:1});t.style.aspectRatio=`${o.width} / ${o.height}`;const i=Math.sqrt(L/(o.width*o.height)),l=Math.min(t.clientWidth*Math.min(window.devicePixelRatio||1,3)/o.width,i),a=n.getViewport({scale:l});t.width=Math.floor(a.width),t.height=Math.floor(a.height),e.drawing=n.render({canvasContext:t.getContext("2d"),viewport:a}),await e.drawing.promise,e.drawn=!0}catch(n){n?.name!=="RenderingCancelledException"&&(e.failed=!0,A?.unobserve(t),t.replaceWith(T(`Page ${e.number} cannot be shown.`)))}finally{e.drawing=null,e.busy=!1}e.near&&!e.drawn&&await v(t,e)}},"draw");A=new IntersectionObserver(t=>{for(const e of t){const t=m.get(e.target);t.near=e.isIntersecting,e.isIntersecting?v(e.target,t).catch(()=>{}):(t.drawn||t.busy)&&(t.drawing?.cancel(),t.drawn=!1,e.target.width=0,e.target.height=0)}},{root:w,rootMargin:"200% 0px"}),a.replaceWith(w);for(const t of m.keys())A.observe(t)}r(Y,"showPdf");function D(t,e,n){const o=document.activeElement;R();const i=typeof HTMLDialogElement=="function"&&typeof HTMLDialogElement.prototype.showModal=="function",l="var(--safe-area-inset-top, 0px)",a=E(i?"dialog":"div",`position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;box-sizing:border-box;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:calc(${l} + 68px) 16px 24px;background:rgba(0,0,0,0.88);color:#fff;overflow:hidden;overscroll-behavior:contain;pointer-events:auto;`);a.setAttribute("data-metaai-file-viewer",""),a.setAttribute("aria-label",e||"File"),i||(a.setAttribute("role","dialog"),a.setAttribute("aria-modal","true"));const f=E("button",`position:absolute;top:calc(${l} + 12px);right:12px;width:44px;height:44px;padding:0;border:0;border-radius:22px;background:rgba(255,255,255,0.18);color:#fff;font:400 28px/44px system-ui,sans-serif;cursor:pointer;pointer-events:auto;`);f.type="button",f.textContent="\xD7",f.setAttribute("aria-label","Close"),f.setAttribute("data-metaai-file-viewer-close","");const p=E("img","display:block;flex:0 1 auto;min-height:0;max-width:100%;max-height:100%;object-fit:contain;border-radius:4px;");p.alt=e,p.addEventListener("error",()=>{const n=T("Loading\u2026");p.replaceWith(n),Y(t,a,n,e).catch(()=>{n.isConnected&&n.replaceWith(T("This file cannot be shown here."))})},{once:!0}),p.src=t,a.append(f,p),a.addEventListener("cancel",t=>{Reflect.apply(c,t,[]),s?.root===a&&R()}),a.addEventListener("close",()=>{s?.root===a&&R()}),s={root:a,opener:n,before:o,release:null},document.body.append(a),i&&a.showModal(),f.focus({preventScroll:!0})}r(D,"showViewer");function G(t,e,o){const i=new AbortController;Reflect.apply(n,window,[t.href,{signal:i.signal}]).then(n=>{i.abort(),n.ok?window.location.assign(t.href):D(t.href,e,o)},()=>D(t.href,e,o))}r(G,"download");function S(t,e,n){H(t)?W(t)?G(t,e,n):D(t.href,e,n):I(t)?window.location.hash=t.hash:V()}r(S,"openOutside");function Q(n,o){let i=null,l=0,a=n.href;const c=r(e=>{try{const n=v(String(e));if(n===null){i!==null&&s===i&&R(),i=null,l=0,Reflect.apply(t,window,[String(e)]);return}const c=s;S(n,"",o),i=s!==c?s:null,l=i===null?Date.now()+h:0,a=n.href}catch{}},"go"),f={get href(){return a},set href(t){c(t)},assign:c,replace:c,reload(){},toString:r(()=>a,"toString")};return c(n.href),{opener:null,get closed(){return i!==null?s!==i:Date.now()>=l},get location(){return f},set location(t){c(t)},focus(){},blur(){},close(){i!==null&&s===i&&R(),i=null,l=0},postMessage(){},addEventListener(){},removeEventListener(){}}}r(Q,"standIn");function X(t){if(s===null)return!1;const e=t.relatedTarget;return t.composedPath().includes(s.root)||e instanceof Node&&s.root.contains(e)}r(X,"insideViewer");function Z(t){const e=[...s.root.querySelectorAll('button, a[href], [tabindex="0"]')],n=e.indexOf(document.activeElement);(t.shiftKey?e[n<=0?e.length-1:n-1]:e[n<0||n===e.length-1?0:n+1])?.focus()}r(Z,"moveFocus");function tt(t){try{if(s!==null&&!s.root.isConnected&&(s=null),s===null){t.type==="focusin"&&t.target instanceof Element&&d[d.length-1]!==t.target&&(d.push(t.target),d.length>5&&d.shift());return}if(t.type==="keydown"&&(t.key==="Escape"||t.key==="Tab")){Reflect.apply(c,t,[]),Reflect.apply(p,t,[]),t.key==="Escape"?R():Z(t);return}if(!X(t)||(Reflect.apply(p,t,[]),t.type!=="click"))return;if(t.detail>1){Reflect.apply(c,t,[]);return}const e=t.target;(e===s.root||e instanceof Element&&e.closest("[data-metaai-file-viewer-close]"))&&R()}catch{}}r(tt,"shield");function et(t,e){return t instanceof HTMLInputElement?/^(checkbox|radio|file|color)$/.test(t.type)||/^(submit|reset|image)$/.test(t.type)&&t.form!==null:t instanceof HTMLButtonElement?t.type!=="button"&&t.form!==null:t instanceof HTMLLabelElement?t.control!==null&&!t.control.contains(e):t instanceof HTMLMediaElement?t.controls:t instanceof HTMLElement&&t.tagName==="SUMMARY"&&t.parentElement?.tagName==="DETAILS"}r(et,"ownClickAction");function nt(t){for(const e of t){if(e instanceof Element&&e.matches("a[href], area[href]"))return e;if(et(e,t[0]))return null}return null}r(nt,"anchorFor");function ot(t){const e=g.get(t);if(!(e===void 0||e.held)){g.delete(t);try{if(e.host.removeEventListener(t.type,e.last),Reflect.apply(P,t,[]))return;e.done=!0,Reflect.apply(c,t,[]),S(e.url,e.label,e.opener)}catch{}}}r(ot,"decide");function rt(t){const e=g.get(t);if(e!==void 0){g.delete(t);try{e.host.removeEventListener(t.type,e.last),e.held&&!e.appCancelled&&S(e.url,e.label,e.opener)}catch{}}}r(rt,"settle");function it(t,n){const o=[];for(const i of t)try{const t=i[n];if(typeof t!="function"||A.has(t))continue;const l=r(function(...e){const n=Reflect.apply(t,this,e),o=n===!1?g.get(e[0]):void 0;return o&&(o.appCancelled=!0),n},"wrapper");A.add(l),i[n]=l,o.push(()=>{i[n]===l&&(i[n]=t)})}catch{}return()=>o.forEach(t=>t())}r(it,"watchHandlers");function O(t,n,o,i,l,a){const u={url:n,label:o,opener:i,host:l,held:!1,done:!1,appCancelled:!1,last:null};u.last=e=>{e===t&&ot(t)},g.set(t,u),l.addEventListener(t.type,u.last);const C=it(a,`on${t.type}`),M=r(()=>{C(),rt(t)},"end");window.setTimeout(M,0);const L=r(()=>{u.held||u.done||g.get(t)!==u||(u.held=!0,Reflect.apply(P,t,[])?u.appCancelled=!0:Reflect.apply(c,t,[]))},"hold"),y=r(t=>u.held||u.done?u.appCancelled:Reflect.apply(P,t,[]),"appView"),h=r((e,n)=>Object.defineProperty(t,e,{configurable:!0,...n}),"define");return h("stopPropagation",{writable:!0,value(){return L(),Reflect.apply(f,this,arguments)}}),h("stopImmediatePropagation",{writable:!0,value(){return L(),Reflect.apply(p,this,arguments)}}),h("preventDefault",{writable:!0,value(){return u.appCancelled=!0,Reflect.apply(c,this,arguments)}}),h("defaultPrevented",{get(){return y(this)}}),h("returnValue",{get(){return!y(this)},set(t){t||(u.appCancelled=!0,Reflect.apply(c,this,[]))}}),k?.get&&k.set&&h("cancelBubble",{get(){return Reflect.apply(k.get,this,[])},set(t){t&&L(),Reflect.apply(k.set,this,[t])}}),M}r(O,"track");function F(t){try{if(!t.cancelable||t.button!==(t.type==="auxclick"?1:0))return;const e=t.composedPath(),n=nt(e);if(!n||n.hasAttribute("download")||n.isContentEditable||!t.bubbles&&e[0]!==n)return;const o=v(n.getAttribute("href"));if(o===null)return;(t.type==="auxclick"||t.ctrlKey||t.metaKey||t.shiftKey||$(n.getAttribute("target")||""))&&O(t,o,N(n),n,t.bubbles?window:n,e)}catch{}}r(F,"remember");try{for(const t of["pointerdown","pointerup","mousedown","mouseup","touchstart","touchend","click","auxclick","dblclick","focusin","focusout","keydown","keyup"])window.addEventListener(t,tt,!0);window.addEventListener("click",F,!0),window.addEventListener("auxclick",F,!0),window.open=r(function(n,o){try{const t=o==null?"":String(o);if(t.trim()===""||$(t)){const t=v(n==null?"":String(n));if(t!==null)return Q(t,document.activeElement)}}catch{}return Reflect.apply(t,this,arguments)},"open"),HTMLAnchorElement.prototype.click=r(function(){try{if(!this.isConnected&&!this.hasAttribute("download")){const t=v(this.getAttribute("href"));if(t!==null&&$(this.getAttribute("target")||"")){const e=new MouseEvent("click",{bubbles:!0,cancelable:!0,composed:!0,view:window}),n=[];for(let t=this;t!==null;t=t.parentNode)n.push(t);const o=O(e,t,N(this),document.activeElement,this.getRootNode(),n);this.dispatchEvent(e),o();return}}}catch{}return Reflect.apply(o,this,arguments)},"click")}catch{}})();})();
-</script>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>React Artifact</title>
-  <script data-metaai-device-permissions="1">(function installDevicePermissionRuntime() {
-  if (window.parent === window)
-    return;
-  let parentOrigin;
-  try {
-    const embeddingOrigin = window.location.ancestorOrigins?.[0] || document.referrer, { hostname, origin, port, protocol } = new URL(embeddingOrigin), supportedHost = hostname === "meta.ai" || hostname === "ecto1.ai" || [".meta.ai", ".ecto1.ai", ".internalfb.com", ".hatch.club"].some((suffix) => hostname.endsWith(suffix));
-    if (hostname === "localhost" && (protocol === "http:" || protocol === "https:") || protocol === "https:" && port === "" && supportedHost)
-      parentOrigin = origin;
-  } catch {
-    return;
-  }
-  if (!parentOrigin)
-    return;
-  function request(capability) {
-    try {
-      const policy = document.permissionsPolicy || document.featurePolicy;
-      if (navigator.userActivation?.isActive === !0 && policy?.allowsFeature(capability) === !1)
-        window.parent.postMessage({ type: "ecto:artifact-device-permission-request", version: 1, capability }, parentOrigin);
-    } catch {}
-  }
-  function hasAudio(constraints) {
-    for (let value = constraints;value != null; value = Object.getPrototypeOf(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, "audio");
-      if (descriptor)
-        return Boolean(descriptor.value);
-    }
-    return !1;
-  }
-  function wrap(receiver, name, capability, enabled) {
-    try {
-      if ((document.permissionsPolicy || document.featurePolicy)?.allowsFeature(capability) !== !1)
-        return;
-      const native = receiver?.[name];
-      if (typeof native !== "function")
-        return;
-      receiver[name] = function() {
-        try {
-          if (this === receiver && enabled(arguments))
-            request(capability);
-        } catch {}
-        return Reflect.apply(native, this, arguments);
-      };
-    } catch {}
-  }
-  wrap(navigator.mediaDevices, "getUserMedia", "microphone", (args) => hasAudio(args[0]));
-  const hasPositionCallback = (args) => typeof args[0] === "function";
-  wrap(navigator.geolocation, "getCurrentPosition", "geolocation", hasPositionCallback);
-  wrap(navigator.geolocation, "watchPosition", "geolocation", hasPositionCallback);
-})();</script>
-  <style>@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap');
-
-*, ::before, ::after{
-  --tw-border-spacing-x: 0;
-  --tw-border-spacing-y: 0;
-  --tw-translate-x: 0;
-  --tw-translate-y: 0;
-  --tw-rotate: 0;
-  --tw-skew-x: 0;
-  --tw-skew-y: 0;
-  --tw-scale-x: 1;
-  --tw-scale-y: 1;
-  --tw-pan-x:  ;
-  --tw-pan-y:  ;
-  --tw-pinch-zoom:  ;
-  --tw-scroll-snap-strictness: proximity;
-  --tw-gradient-from-position:  ;
-  --tw-gradient-via-position:  ;
-  --tw-gradient-to-position:  ;
-  --tw-ordinal:  ;
-  --tw-slashed-zero:  ;
-  --tw-numeric-figure:  ;
-  --tw-numeric-spacing:  ;
-  --tw-numeric-fraction:  ;
-  --tw-ring-inset:  ;
-  --tw-ring-offset-width: 0px;
-  --tw-ring-offset-color: #fff;
-  --tw-ring-color: rgb(59 130 246 / 0.5);
-  --tw-ring-offset-shadow: 0 0 #0000;
-  --tw-ring-shadow: 0 0 #0000;
-  --tw-shadow: 0 0 #0000;
-  --tw-shadow-colored: 0 0 #0000;
-  --tw-blur:  ;
-  --tw-brightness:  ;
-  --tw-contrast:  ;
-  --tw-grayscale:  ;
-  --tw-hue-rotate:  ;
-  --tw-invert:  ;
-  --tw-saturate:  ;
-  --tw-sepia:  ;
-  --tw-drop-shadow:  ;
-  --tw-backdrop-blur:  ;
-  --tw-backdrop-brightness:  ;
-  --tw-backdrop-contrast:  ;
-  --tw-backdrop-grayscale:  ;
-  --tw-backdrop-hue-rotate:  ;
-  --tw-backdrop-invert:  ;
-  --tw-backdrop-opacity:  ;
-  --tw-backdrop-saturate:  ;
-  --tw-backdrop-sepia:  ;
-  --tw-contain-size:  ;
-  --tw-contain-layout:  ;
-  --tw-contain-paint:  ;
-  --tw-contain-style:  ;
-}
-
-::backdrop{
-  --tw-border-spacing-x: 0;
-  --tw-border-spacing-y: 0;
-  --tw-translate-x: 0;
-  --tw-translate-y: 0;
-  --tw-rotate: 0;
-  --tw-skew-x: 0;
-  --tw-skew-y: 0;
-  --tw-scale-x: 1;
-  --tw-scale-y: 1;
-  --tw-pan-x:  ;
-  --tw-pan-y:  ;
-  --tw-pinch-zoom:  ;
-  --tw-scroll-snap-strictness: proximity;
-  --tw-gradient-from-position:  ;
-  --tw-gradient-via-position:  ;
-  --tw-gradient-to-position:  ;
-  --tw-ordinal:  ;
-  --tw-slashed-zero:  ;
-  --tw-numeric-figure:  ;
-  --tw-numeric-spacing:  ;
-  --tw-numeric-fraction:  ;
-  --tw-ring-inset:  ;
-  --tw-ring-offset-width: 0px;
-  --tw-ring-offset-color: #fff;
-  --tw-ring-color: rgb(59 130 246 / 0.5);
-  --tw-ring-offset-shadow: 0 0 #0000;
-  --tw-ring-shadow: 0 0 #0000;
-  --tw-shadow: 0 0 #0000;
-  --tw-shadow-colored: 0 0 #0000;
-  --tw-blur:  ;
-  --tw-brightness:  ;
-  --tw-contrast:  ;
-  --tw-grayscale:  ;
-  --tw-hue-rotate:  ;
-  --tw-invert:  ;
-  --tw-saturate:  ;
-  --tw-sepia:  ;
-  --tw-drop-shadow:  ;
-  --tw-backdrop-blur:  ;
-  --tw-backdrop-brightness:  ;
-  --tw-backdrop-contrast:  ;
-  --tw-backdrop-grayscale:  ;
-  --tw-backdrop-hue-rotate:  ;
-  --tw-backdrop-invert:  ;
-  --tw-backdrop-opacity:  ;
-  --tw-backdrop-saturate:  ;
-  --tw-backdrop-sepia:  ;
-  --tw-contain-size:  ;
-  --tw-contain-layout:  ;
-  --tw-contain-paint:  ;
-  --tw-contain-style:  ;
-}
-
-/*
-! tailwindcss v3.4.18 | MIT License | https://tailwindcss.com
-*/
-
-/*
-1. Prevent padding and border from affecting element width. (https://github.com/mozdevs/cssremedy/issues/4)
-2. Allow adding a border to an element by just adding a border-width. (https://github.com/tailwindcss/tailwindcss/pull/116)
-*/
-
-*,
-::before,
-::after {
-  box-sizing: border-box;
-  /* 1 */
-  border-width: 0;
-  /* 2 */
-  border-style: solid;
-  /* 2 */
-  border-color: #e5e7eb;
-  /* 2 */
-}
-
-::before,
-::after {
-  --tw-content: '';
-}
-
-/*
-1. Use a consistent sensible line-height in all browsers.
-2. Prevent adjustments of font size after orientation changes in iOS.
-3. Use a more readable tab size.
-4. Use the user's configured `sans` font-family by default.
-5. Use the user's configured `sans` font-feature-settings by default.
-6. Use the user's configured `sans` font-variation-settings by default.
-7. Disable tap highlights on iOS
-*/
-
-html,
-:host {
-  line-height: 1.5;
-  /* 1 */
-  -webkit-text-size-adjust: 100%;
-  /* 2 */
-  -moz-tab-size: 4;
-  /* 3 */
-  -o-tab-size: 4;
-     tab-size: 4;
-  /* 3 */
-  font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-  /* 4 */
-  font-feature-settings: normal;
-  /* 5 */
-  font-variation-settings: normal;
-  /* 6 */
-  -webkit-tap-highlight-color: transparent;
-  /* 7 */
-}
-
-/*
-1. Remove the margin in all browsers.
-2. Inherit line-height from `html` so users can set them as a class directly on the `html` element.
-*/
-
-body {
-  margin: 0;
-  /* 1 */
-  line-height: inherit;
-  /* 2 */
-}
-
-/*
-1. Add the correct height in Firefox.
-2. Correct the inheritance of border color in Firefox. (https://bugzilla.mozilla.org/show_bug.cgi?id=190655)
-3. Ensure horizontal rules are visible by default.
-*/
-
-hr {
-  height: 0;
-  /* 1 */
-  color: inherit;
-  /* 2 */
-  border-top-width: 1px;
-  /* 3 */
-}
-
-/*
-Add the correct text decoration in Chrome, Edge, and Safari.
-*/
-
-abbr:where([title]) {
-  -webkit-text-decoration: underline dotted;
-          text-decoration: underline dotted;
-}
-
-/*
-Remove the default font size and weight for headings.
-*/
-
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
-  font-size: inherit;
-  font-weight: inherit;
-}
-
-/*
-Reset links to optimize for opt-in styling instead of opt-out.
-*/
-
-a {
-  color: inherit;
-  text-decoration: inherit;
-}
-
-/*
-Add the correct font weight in Edge and Safari.
-*/
-
-b,
-strong {
-  font-weight: bolder;
-}
-
-/*
-1. Use the user's configured `mono` font-family by default.
-2. Use the user's configured `mono` font-feature-settings by default.
-3. Use the user's configured `mono` font-variation-settings by default.
-4. Correct the odd `em` font sizing in all browsers.
-*/
-
-code,
-kbd,
-samp,
-pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  /* 1 */
-  font-feature-settings: normal;
-  /* 2 */
-  font-variation-settings: normal;
-  /* 3 */
-  font-size: 1em;
-  /* 4 */
-}
-
-/*
-Add the correct font size in all browsers.
-*/
-
-small {
-  font-size: 80%;
-}
-
-/*
-Prevent `sub` and `sup` elements from affecting the line height in all browsers.
-*/
-
-sub,
-sup {
-  font-size: 75%;
-  line-height: 0;
-  position: relative;
-  vertical-align: baseline;
-}
-
-sub {
-  bottom: -0.25em;
-}
-
-sup {
-  top: -0.5em;
-}
-
-/*
-1. Remove text indentation from table contents in Chrome and Safari. (https://bugs.chromium.org/p/chromium/issues/detail?id=999088, https://bugs.webkit.org/show_bug.cgi?id=201297)
-2. Correct table border color inheritance in all Chrome and Safari. (https://bugs.chromium.org/p/chromium/issues/detail?id=935729, https://bugs.webkit.org/show_bug.cgi?id=195016)
-3. Remove gaps between table borders by default.
-*/
-
-table {
-  text-indent: 0;
-  /* 1 */
-  border-color: inherit;
-  /* 2 */
-  border-collapse: collapse;
-  /* 3 */
-}
-
-/*
-1. Change the font styles in all browsers.
-2. Remove the margin in Firefox and Safari.
-3. Remove default padding in all browsers.
-*/
-
-button,
-input,
-optgroup,
-select,
-textarea {
-  font-family: inherit;
-  /* 1 */
-  font-feature-settings: inherit;
-  /* 1 */
-  font-variation-settings: inherit;
-  /* 1 */
-  font-size: 100%;
-  /* 1 */
-  font-weight: inherit;
-  /* 1 */
-  line-height: inherit;
-  /* 1 */
-  letter-spacing: inherit;
-  /* 1 */
-  color: inherit;
-  /* 1 */
-  margin: 0;
-  /* 2 */
-  padding: 0;
-  /* 3 */
-}
-
-/*
-Remove the inheritance of text transform in Edge and Firefox.
-*/
-
-button,
-select {
-  text-transform: none;
-}
-
-/*
-1. Correct the inability to style clickable types in iOS and Safari.
-2. Remove default button styles.
-*/
-
-button,
-input:where([type='button']),
-input:where([type='reset']),
-input:where([type='submit']) {
-  -webkit-appearance: button;
-  /* 1 */
-  background-color: transparent;
-  /* 2 */
-  background-image: none;
-  /* 2 */
-}
-
-/*
-Use the modern Firefox focus style for all focusable elements.
-*/
-
-:-moz-focusring {
-  outline: auto;
-}
-
-/*
-Remove the additional `:invalid` styles in Firefox. (https://github.com/mozilla/gecko-dev/blob/2f9eacd9d3d995c937b4251a5557d95d494c9be1/layout/style/res/forms.css#L728-L737)
-*/
-
-:-moz-ui-invalid {
-  box-shadow: none;
-}
-
-/*
-Add the correct vertical alignment in Chrome and Firefox.
-*/
-
-progress {
-  vertical-align: baseline;
-}
-
-/*
-Correct the cursor style of increment and decrement buttons in Safari.
-*/
-
-::-webkit-inner-spin-button,
-::-webkit-outer-spin-button {
-  height: auto;
-}
-
-/*
-1. Correct the odd appearance in Chrome and Safari.
-2. Correct the outline style in Safari.
-*/
-
-[type='search'] {
-  -webkit-appearance: textfield;
-  /* 1 */
-  outline-offset: -2px;
-  /* 2 */
-}
-
-/*
-Remove the inner padding in Chrome and Safari on macOS.
-*/
-
-::-webkit-search-decoration {
-  -webkit-appearance: none;
-}
-
-/*
-1. Correct the inability to style clickable types in iOS and Safari.
-2. Change font properties to `inherit` in Safari.
-*/
-
-::-webkit-file-upload-button {
-  -webkit-appearance: button;
-  /* 1 */
-  font: inherit;
-  /* 2 */
-}
-
-/*
-Add the correct display in Chrome and Safari.
-*/
-
-summary {
-  display: list-item;
-}
-
-/*
-Removes the default spacing and border for appropriate elements.
-*/
-
-blockquote,
-dl,
-dd,
-h1,
-h2,
-h3,
-h4,
-h5,
-h6,
-hr,
-figure,
-p,
-pre {
-  margin: 0;
-}
-
-fieldset {
-  margin: 0;
-  padding: 0;
-}
-
-legend {
-  padding: 0;
-}
-
-ol,
-ul,
-menu {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-/*
-Reset default styling for dialogs.
-*/
-
-dialog {
-  padding: 0;
-}
-
-/*
-Prevent resizing textareas horizontally by default.
-*/
-
-textarea {
-  resize: vertical;
-}
-
-/*
-1. Reset the default placeholder opacity in Firefox. (https://github.com/tailwindlabs/tailwindcss/issues/3300)
-2. Set the default placeholder color to the user's configured gray 400 color.
-*/
-
-input::-moz-placeholder, textarea::-moz-placeholder {
-  opacity: 1;
-  /* 1 */
-  color: #9ca3af;
-  /* 2 */
-}
-
-input::placeholder,
-textarea::placeholder {
-  opacity: 1;
-  /* 1 */
-  color: #9ca3af;
-  /* 2 */
-}
-
-/*
-Set the default cursor for buttons.
-*/
-
-button,
-[role="button"] {
-  cursor: pointer;
-}
-
-/*
-Make sure disabled buttons don't get the pointer cursor.
-*/
-
-:disabled {
-  cursor: default;
-}
-
-/*
-1. Make replaced elements `display: block` by default. (https://github.com/mozdevs/cssremedy/issues/14)
-2. Add `vertical-align: middle` to align replaced elements more sensibly by default. (https://github.com/jensimmons/cssremedy/issues/14#issuecomment-634934210)
-   This can trigger a poorly considered lint error in some tools but is included by design.
-*/
-
-img,
-svg,
-video,
-canvas,
-audio,
-iframe,
-embed,
-object {
-  display: block;
-  /* 1 */
-  vertical-align: middle;
-  /* 2 */
-}
-
-/*
-Constrain images and videos to the parent width and preserve their intrinsic aspect ratio. (https://github.com/mozdevs/cssremedy/issues/14)
-*/
-
-img,
-video {
-  max-width: 100%;
-  height: auto;
-}
-
-/* Make elements with the HTML hidden attribute stay hidden by default */
-
-[hidden]:where(:not([hidden="until-found"])) {
-  display: none;
-}
-
-.sr-only{
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border-width: 0;
-}
-
-.fixed{
-  position: fixed;
-}
-
-.absolute{
-  position: absolute;
-}
-
-.relative{
-  position: relative;
-}
-
-.sticky{
-  position: sticky;
-}
-
-.inset-0{
-  inset: 0px;
-}
-
-.-left-\[29px\]{
-  left: -29px;
-}
-
-.bottom-5{
-  bottom: 1.25rem;
-}
-
-.left-3{
-  left: 0.75rem;
-}
-
-.right-5{
-  right: 1.25rem;
-}
-
-.top-1{
-  top: 0.25rem;
-}
-
-.top-1\/2{
-  top: 50%;
-}
-
-.z-20{
-  z-index: 20;
-}
-
-.z-50{
-  z-index: 50;
-}
-
-.z-\[60\]{
-  z-index: 60;
-}
-
-.col-span-2{
-  grid-column: span 2 / span 2;
-}
-
-.-mx-4{
-  margin-left: -1rem;
-  margin-right: -1rem;
-}
-
-.mx-auto{
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.my-4{
-  margin-top: 1rem;
-  margin-bottom: 1rem;
-}
-
-.mb-1{
-  margin-bottom: 0.25rem;
-}
-
-.mb-2{
-  margin-bottom: 0.5rem;
-}
-
-.mb-3{
-  margin-bottom: 0.75rem;
-}
-
-.mb-4{
-  margin-bottom: 1rem;
-}
-
-.ml-auto{
-  margin-left: auto;
-}
-
-.mt-1{
-  margin-top: 0.25rem;
-}
-
-.mt-1\.5{
-  margin-top: 0.375rem;
-}
-
-.mt-2{
-  margin-top: 0.5rem;
-}
-
-.mt-3{
-  margin-top: 0.75rem;
-}
-
-.mt-auto{
-  margin-top: auto;
-}
-
-.block{
-  display: block;
-}
-
-.inline-block{
-  display: inline-block;
-}
-
-.flex{
-  display: flex;
-}
-
-.table{
-  display: table;
-}
-
-.grid{
-  display: grid;
-}
-
-.hidden{
-  display: none;
-}
-
-.h-1\.5{
-  height: 0.375rem;
-}
-
-.h-10{
-  height: 2.5rem;
-}
-
-.h-11{
-  height: 2.75rem;
-}
-
-.h-12{
-  height: 3rem;
-}
-
-.h-2{
-  height: 0.5rem;
-}
-
-.h-2\.5{
-  height: 0.625rem;
-}
-
-.h-3{
-  height: 0.75rem;
-}
-
-.h-3\.5{
-  height: 0.875rem;
-}
-
-.h-4{
-  height: 1rem;
-}
-
-.h-5{
-  height: 1.25rem;
-}
-
-.h-6{
-  height: 1.5rem;
-}
-
-.h-8{
-  height: 2rem;
-}
-
-.h-9{
-  height: 2.25rem;
-}
-
-.h-\[240px\]{
-  height: 240px;
-}
-
-.h-fit{
-  height: -moz-fit-content;
-  height: fit-content;
-}
-
-.h-full{
-  height: 100%;
-}
-
-.max-h-56{
-  max-height: 14rem;
-}
-
-.min-h-full{
-  min-height: 100%;
-}
-
-.min-h-screen{
-  min-height: 100vh;
-}
-
-.w-1\.5{
-  width: 0.375rem;
-}
-
-.w-10{
-  width: 2.5rem;
-}
-
-.w-11{
-  width: 2.75rem;
-}
-
-.w-12{
-  width: 3rem;
-}
-
-.w-2{
-  width: 0.5rem;
-}
-
-.w-3{
-  width: 0.75rem;
-}
-
-.w-3\.5{
-  width: 0.875rem;
-}
-
-.w-4{
-  width: 1rem;
-}
-
-.w-5{
-  width: 1.25rem;
-}
-
-.w-6{
-  width: 1.5rem;
-}
-
-.w-8{
-  width: 2rem;
-}
-
-.w-9{
-  width: 2.25rem;
-}
-
-.w-full{
-  width: 100%;
-}
-
-.min-w-0{
-  min-width: 0px;
-}
-
-.min-w-\[520px\]{
-  min-width: 520px;
-}
-
-.min-w-\[560px\]{
-  min-width: 560px;
-}
-
-.min-w-\[640px\]{
-  min-width: 640px;
-}
-
-.max-w-7xl{
-  max-width: 80rem;
-}
-
-.max-w-\[640px\]{
-  max-width: 640px;
-}
-
-.max-w-\[calc\(100vw-2\.5rem\)\]{
-  max-width: calc(100vw - 2.5rem);
-}
-
-.max-w-md{
-  max-width: 28rem;
-}
-
-.max-w-xl{
-  max-width: 36rem;
-}
-
-.flex-1{
-  flex: 1 1 0%;
-}
-
-.shrink-0{
-  flex-shrink: 0;
-}
-
-.-translate-y-1\/2{
-  --tw-translate-y: -50%;
-  transform: translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y));
-}
-
-@keyframes pulse{
-  50%{
-    opacity: .5;
-  }
-}
-
-.animate-pulse{
-  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-.cursor-pointer{
-  cursor: pointer;
-}
-
-.grid-cols-1{
-  grid-template-columns: repeat(1, minmax(0, 1fr));
-}
-
-.grid-cols-2{
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.grid-cols-3{
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.flex-col{
-  flex-direction: column;
-}
-
-.flex-wrap{
-  flex-wrap: wrap;
-}
-
-.items-center{
-  align-items: center;
-}
-
-.items-baseline{
-  align-items: baseline;
-}
-
-.justify-end{
-  justify-content: flex-end;
-}
-
-.justify-center{
-  justify-content: center;
-}
-
-.justify-between{
-  justify-content: space-between;
-}
-
-.gap-1{
-  gap: 0.25rem;
-}
-
-.gap-1\.5{
-  gap: 0.375rem;
-}
-
-.gap-2{
-  gap: 0.5rem;
-}
-
-.gap-2\.5{
-  gap: 0.625rem;
-}
-
-.gap-3{
-  gap: 0.75rem;
-}
-
-.gap-3\.5{
-  gap: 0.875rem;
-}
-
-.gap-4{
-  gap: 1rem;
-}
-
-.gap-6{
-  gap: 1.5rem;
-}
-
-.space-y-1 > :not([hidden]) ~ :not([hidden]){
-  --tw-space-y-reverse: 0;
-  margin-top: calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(0.25rem * var(--tw-space-y-reverse));
-}
-
-.space-y-2 > :not([hidden]) ~ :not([hidden]){
-  --tw-space-y-reverse: 0;
-  margin-top: calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(0.5rem * var(--tw-space-y-reverse));
-}
-
-.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){
-  --tw-space-y-reverse: 0;
-  margin-top: calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(0.625rem * var(--tw-space-y-reverse));
-}
-
-.space-y-3 > :not([hidden]) ~ :not([hidden]){
-  --tw-space-y-reverse: 0;
-  margin-top: calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(0.75rem * var(--tw-space-y-reverse));
-}
-
-.space-y-4 > :not([hidden]) ~ :not([hidden]){
-  --tw-space-y-reverse: 0;
-  margin-top: calc(1rem * calc(1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(1rem * var(--tw-space-y-reverse));
-}
-
-.space-y-5 > :not([hidden]) ~ :not([hidden]){
-  --tw-space-y-reverse: 0;
-  margin-top: calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(1.25rem * var(--tw-space-y-reverse));
-}
-
-.space-y-6 > :not([hidden]) ~ :not([hidden]){
-  --tw-space-y-reverse: 0;
-  margin-top: calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(1.5rem * var(--tw-space-y-reverse));
-}
-
-.overflow-hidden{
-  overflow: hidden;
-}
-
-.overflow-x-auto{
-  overflow-x: auto;
-}
-
-.overflow-y-auto{
-  overflow-y: auto;
-}
-
-.overflow-x-clip{
-  overflow-x: clip;
-}
-
-.whitespace-nowrap{
-  white-space: nowrap;
-}
-
-.rounded{
-  border-radius: 0.25rem;
-}
-
-.rounded-2xl{
-  border-radius: 1rem;
-}
-
-.rounded-full{
-  border-radius: 9999px;
-}
-
-.rounded-lg{
-  border-radius: 0.5rem;
-}
-
-.rounded-xl{
-  border-radius: 0.75rem;
-}
-
-.border{
-  border-width: 1px;
-}
-
-.border-2{
-  border-width: 2px;
-}
-
-.border-b{
-  border-bottom-width: 1px;
-}
-
-.border-l-2{
-  border-left-width: 2px;
-}
-
-.border-t{
-  border-top-width: 1px;
-}
-
-.border-\[\#060B16\]{
-  --tw-border-opacity: 1;
-  border-color: rgb(6 11 22 / var(--tw-border-opacity, 1));
-}
-
-.border-amber-500\/25{
-  border-color: rgb(245 158 11 / 0.25);
-}
-
-.border-amber-500\/30{
-  border-color: rgb(245 158 11 / 0.3);
-}
-
-.border-blue-500\/25{
-  border-color: rgb(59 130 246 / 0.25);
-}
-
-.border-blue-500\/30{
-  border-color: rgb(59 130 246 / 0.3);
-}
-
-.border-blue-800\/30{
-  border-color: rgb(30 64 175 / 0.3);
-}
-
-.border-emerald-500\/25{
-  border-color: rgb(16 185 129 / 0.25);
-}
-
-.border-emerald-500\/30{
-  border-color: rgb(16 185 129 / 0.3);
-}
-
-.border-rose-500\/25{
-  border-color: rgb(244 63 94 / 0.25);
-}
-
-.border-rose-500\/30{
-  border-color: rgb(244 63 94 / 0.3);
-}
-
-.border-sky-500{
-  --tw-border-opacity: 1;
-  border-color: rgb(14 165 233 / var(--tw-border-opacity, 1));
-}
-
-.border-sky-500\/20{
-  border-color: rgb(14 165 233 / 0.2);
-}
-
-.border-sky-500\/25{
-  border-color: rgb(14 165 233 / 0.25);
-}
-
-.border-sky-500\/30{
-  border-color: rgb(14 165 233 / 0.3);
-}
-
-.border-sky-500\/50{
-  border-color: rgb(14 165 233 / 0.5);
-}
-
-.border-slate-500{
-  --tw-border-opacity: 1;
-  border-color: rgb(100 116 139 / var(--tw-border-opacity, 1));
-}
-
-.border-slate-700{
-  --tw-border-opacity: 1;
-  border-color: rgb(51 65 85 / var(--tw-border-opacity, 1));
-}
-
-.border-slate-800{
-  --tw-border-opacity: 1;
-  border-color: rgb(30 41 59 / var(--tw-border-opacity, 1));
-}
-
-.border-slate-800\/70{
-  border-color: rgb(30 41 59 / 0.7);
-}
-
-.border-slate-800\/80{
-  border-color: rgb(30 41 59 / 0.8);
-}
-
-.border-transparent{
-  border-color: transparent;
-}
-
-.bg-\[\#091020\]{
-  --tw-bg-opacity: 1;
-  background-color: rgb(9 16 32 / var(--tw-bg-opacity, 1));
-}
-
-.bg-\[\#0C1426\]{
-  --tw-bg-opacity: 1;
-  background-color: rgb(12 20 38 / var(--tw-bg-opacity, 1));
-}
-
-.bg-\[\#0F2342\]{
-  --tw-bg-opacity: 1;
-  background-color: rgb(15 35 66 / var(--tw-bg-opacity, 1));
-}
-
-.bg-amber-400{
-  --tw-bg-opacity: 1;
-  background-color: rgb(251 191 36 / var(--tw-bg-opacity, 1));
-}
-
-.bg-amber-500\/10{
-  background-color: rgb(245 158 11 / 0.1);
-}
-
-.bg-amber-500\/15{
-  background-color: rgb(245 158 11 / 0.15);
-}
-
-.bg-black\/75{
-  background-color: rgb(0 0 0 / 0.75);
-}
-
-.bg-blue-500\/15{
-  background-color: rgb(59 130 246 / 0.15);
-}
-
-.bg-blue-600{
-  --tw-bg-opacity: 1;
-  background-color: rgb(37 99 235 / var(--tw-bg-opacity, 1));
-}
-
-.bg-blue-600\/15{
-  background-color: rgb(37 99 235 / 0.15);
-}
-
-.bg-blue-600\/20{
-  background-color: rgb(37 99 235 / 0.2);
-}
-
-.bg-blue-950\/40{
-  background-color: rgb(23 37 84 / 0.4);
-}
-
-.bg-blue-950\/50{
-  background-color: rgb(23 37 84 / 0.5);
-}
-
-.bg-emerald-400{
-  --tw-bg-opacity: 1;
-  background-color: rgb(52 211 153 / var(--tw-bg-opacity, 1));
-}
-
-.bg-emerald-500\/15{
-  background-color: rgb(16 185 129 / 0.15);
-}
-
-.bg-emerald-500\/20{
-  background-color: rgb(16 185 129 / 0.2);
-}
-
-.bg-emerald-600{
-  --tw-bg-opacity: 1;
-  background-color: rgb(5 150 105 / var(--tw-bg-opacity, 1));
-}
-
-.bg-rose-400{
-  --tw-bg-opacity: 1;
-  background-color: rgb(251 113 133 / var(--tw-bg-opacity, 1));
-}
-
-.bg-rose-500\/15{
-  background-color: rgb(244 63 94 / 0.15);
-}
-
-.bg-rose-600{
-  --tw-bg-opacity: 1;
-  background-color: rgb(225 29 72 / var(--tw-bg-opacity, 1));
-}
-
-.bg-sky-400{
-  --tw-bg-opacity: 1;
-  background-color: rgb(56 189 248 / var(--tw-bg-opacity, 1));
-}
-
-.bg-sky-500\/10{
-  background-color: rgb(14 165 233 / 0.1);
-}
-
-.bg-sky-500\/15{
-  background-color: rgb(14 165 233 / 0.15);
-}
-
-.bg-slate-800{
-  --tw-bg-opacity: 1;
-  background-color: rgb(30 41 59 / var(--tw-bg-opacity, 1));
-}
-
-.bg-slate-900{
-  --tw-bg-opacity: 1;
-  background-color: rgb(15 23 42 / var(--tw-bg-opacity, 1));
-}
-
-.bg-slate-900\/70{
-  background-color: rgb(15 23 42 / 0.7);
-}
-
-.bg-slate-900\/80{
-  background-color: rgb(15 23 42 / 0.8);
-}
-
-.bg-slate-900\/90{
-  background-color: rgb(15 23 42 / 0.9);
-}
-
-.bg-slate-900\/95{
-  background-color: rgb(15 23 42 / 0.95);
-}
-
-.bg-slate-950{
-  --tw-bg-opacity: 1;
-  background-color: rgb(2 6 23 / var(--tw-bg-opacity, 1));
-}
-
-.bg-slate-950\/60{
-  background-color: rgb(2 6 23 / 0.6);
-}
-
-.bg-transparent{
-  background-color: transparent;
-}
-
-.bg-gradient-to-r{
-  background-image: linear-gradient(to right, var(--tw-gradient-stops));
-}
-
-.from-blue-500{
-  --tw-gradient-from: #3b82f6 var(--tw-gradient-from-position);
-  --tw-gradient-to: rgb(59 130 246 / 0) var(--tw-gradient-to-position);
-  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to);
-}
-
-.from-blue-600{
-  --tw-gradient-from: #2563eb var(--tw-gradient-from-position);
-  --tw-gradient-to: rgb(37 99 235 / 0) var(--tw-gradient-to-position);
-  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to);
-}
-
-.via-sky-400{
-  --tw-gradient-to: rgb(56 189 248 / 0)  var(--tw-gradient-to-position);
-  --tw-gradient-stops: var(--tw-gradient-from), #38bdf8 var(--tw-gradient-via-position), var(--tw-gradient-to);
-}
-
-.to-emerald-400{
-  --tw-gradient-to: #34d399 var(--tw-gradient-to-position);
-}
-
-.p-2{
-  padding: 0.5rem;
-}
-
-.p-2\.5{
-  padding: 0.625rem;
-}
-
-.p-3{
-  padding: 0.75rem;
-}
-
-.p-3\.5{
-  padding: 0.875rem;
-}
-
-.p-4{
-  padding: 1rem;
-}
-
-.p-5{
-  padding: 1.25rem;
-}
-
-.p-6{
-  padding: 1.5rem;
-}
-
-.\!px-3{
-  padding-left: 0.75rem !important;
-  padding-right: 0.75rem !important;
-}
-
-.\!py-2{
-  padding-top: 0.5rem !important;
-  padding-bottom: 0.5rem !important;
-}
-
-.px-1\.5{
-  padding-left: 0.375rem;
-  padding-right: 0.375rem;
-}
-
-.px-2{
-  padding-left: 0.5rem;
-  padding-right: 0.5rem;
-}
-
-.px-2\.5{
-  padding-left: 0.625rem;
-  padding-right: 0.625rem;
-}
-
-.px-3{
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
-}
-
-.px-3\.5{
-  padding-left: 0.875rem;
-  padding-right: 0.875rem;
-}
-
-.px-4{
-  padding-left: 1rem;
-  padding-right: 1rem;
-}
-
-.py-0\.5{
-  padding-top: 0.125rem;
-  padding-bottom: 0.125rem;
-}
-
-.py-1\.5{
-  padding-top: 0.375rem;
-  padding-bottom: 0.375rem;
-}
-
-.py-2{
-  padding-top: 0.5rem;
-  padding-bottom: 0.5rem;
-}
-
-.py-2\.5{
-  padding-top: 0.625rem;
-  padding-bottom: 0.625rem;
-}
-
-.py-3{
-  padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
-}
-
-.py-4{
-  padding-top: 1rem;
-  padding-bottom: 1rem;
-}
-
-.py-6{
-  padding-top: 1.5rem;
-  padding-bottom: 1.5rem;
-}
-
-.pb-3{
-  padding-bottom: 0.75rem;
-}
-
-.pb-6{
-  padding-bottom: 1.5rem;
-}
-
-.pl-6{
-  padding-left: 1.5rem;
-}
-
-.pl-9{
-  padding-left: 2.25rem;
-}
-
-.pt-1{
-  padding-top: 0.25rem;
-}
-
-.pt-2{
-  padding-top: 0.5rem;
-}
-
-.pt-3{
-  padding-top: 0.75rem;
-}
-
-.pt-4{
-  padding-top: 1rem;
-}
-
-.pt-6{
-  padding-top: 1.5rem;
-}
-
-.pt-8{
-  padding-top: 2rem;
-}
-
-.pt-\[max\(1rem\2c var\(--safe-area-inset-top\)\)\]{
-  padding-top: max(1rem,var(--safe-area-inset-top));
-}
-
-.text-left{
-  text-align: left;
-}
-
-.text-center{
-  text-align: center;
-}
-
-.text-right{
-  text-align: right;
-}
-
-.\!text-xs{
-  font-size: 0.75rem !important;
-  line-height: 1rem !important;
-}
-
-.text-2xl{
-  font-size: 1.5rem;
-  line-height: 2rem;
-}
-
-.text-4xl{
-  font-size: 2.25rem;
-  line-height: 2.5rem;
-}
-
-.text-\[10px\]{
-  font-size: 10px;
-}
-
-.text-\[11px\]{
-  font-size: 11px;
-}
-
-.text-base{
-  font-size: 1rem;
-  line-height: 1.5rem;
-}
-
-.text-lg{
-  font-size: 1.125rem;
-  line-height: 1.75rem;
-}
-
-.text-sm{
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-}
-
-.text-xl{
-  font-size: 1.25rem;
-  line-height: 1.75rem;
-}
-
-.text-xs{
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-
-.font-bold{
-  font-weight: 700;
-}
-
-.font-extrabold{
-  font-weight: 800;
-}
-
-.font-medium{
-  font-weight: 500;
-}
-
-.font-semibold{
-  font-weight: 600;
-}
-
-.uppercase{
-  text-transform: uppercase;
-}
-
-.capitalize{
-  text-transform: capitalize;
-}
-
-.leading-relaxed{
-  line-height: 1.625;
-}
-
-.tracking-tight{
-  letter-spacing: -0.025em;
-}
-
-.tracking-wider{
-  letter-spacing: 0.05em;
-}
-
-.text-amber-300{
-  --tw-text-opacity: 1;
-  color: rgb(252 211 77 / var(--tw-text-opacity, 1));
-}
-
-.text-amber-400{
-  --tw-text-opacity: 1;
-  color: rgb(251 191 36 / var(--tw-text-opacity, 1));
-}
-
-.text-emerald-300{
-  --tw-text-opacity: 1;
-  color: rgb(110 231 183 / var(--tw-text-opacity, 1));
-}
-
-.text-emerald-400{
-  --tw-text-opacity: 1;
-  color: rgb(52 211 153 / var(--tw-text-opacity, 1));
-}
-
-.text-indigo-400{
-  --tw-text-opacity: 1;
-  color: rgb(129 140 248 / var(--tw-text-opacity, 1));
-}
-
-.text-rose-300{
-  --tw-text-opacity: 1;
-  color: rgb(253 164 175 / var(--tw-text-opacity, 1));
-}
-
-.text-rose-400{
-  --tw-text-opacity: 1;
-  color: rgb(251 113 133 / var(--tw-text-opacity, 1));
-}
-
-.text-sky-300{
-  --tw-text-opacity: 1;
-  color: rgb(125 211 252 / var(--tw-text-opacity, 1));
-}
-
-.text-sky-400{
-  --tw-text-opacity: 1;
-  color: rgb(56 189 248 / var(--tw-text-opacity, 1));
-}
-
-.text-slate-300{
-  --tw-text-opacity: 1;
-  color: rgb(203 213 225 / var(--tw-text-opacity, 1));
-}
-
-.text-slate-400{
-  --tw-text-opacity: 1;
-  color: rgb(148 163 184 / var(--tw-text-opacity, 1));
-}
-
-.text-slate-500{
-  --tw-text-opacity: 1;
-  color: rgb(100 116 139 / var(--tw-text-opacity, 1));
-}
-
-.text-white{
-  --tw-text-opacity: 1;
-  color: rgb(255 255 255 / var(--tw-text-opacity, 1));
-}
-
-.accent-sky-500{
-  accent-color: #0ea5e9;
-}
-
-.shadow-2xl{
-  --tw-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
-  --tw-shadow-colored: 0 25px 50px -12px var(--tw-shadow-color);
-  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
-}
-
-.filter{
-  filter: var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow);
-}
-
-.backdrop-blur{
-  --tw-backdrop-blur: blur(8px);
-  backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);
-}
-
-.backdrop-blur-sm{
-  --tw-backdrop-blur: blur(4px);
-  backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);
-}
-
-.transition{
-  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 150ms;
-}
-
-.\[overflow-wrap\:anywhere\]{
-  overflow-wrap: anywhere;
-}
-
-:root{
-  --bg:#060B16;
-  --surface:#0C1426;
-  --card:#111C33;
-  --card2:#0E1830;
-  --border:#1E2D4A;
-  --border2:#26395E;
-  --gold:#C9A86A;
-  --gold-soft:rgba(201,168,106,.18);
-  --gold-line:rgba(201,168,106,.38);
-  --ink:#F1F5F9;
-  --muted:#94A3B8;
-  --muted2:#64748B;
-  --blue:#2563EB;
-  --sky:#38BDF8;
-  --emerald:#10B981;
-  --rose:#FB7185;
-  --amber:#FBBF24;
-}
-
-*{
-  box-sizing:border-box
-}
-
-html,body,#root{
-  margin:0;
-  min-height:100%;
-  background:var(--bg);
-  color:var(--ink);
-  font-family:'Manrope',system-ui,-apple-system,Segoe UI,sans-serif
-}
-
-body{
-  overflow-x:clip
-}
-
-.font-display{
-  font-family:'Fraunces',Georgia,serif
-}
-
-.glass{
-  background:linear-gradient(145deg,rgba(17,28,51,.92),rgba(12,20,38,.96));
-  border:1px solid rgba(56,189,248,.12);
-  box-shadow:0 10px 30px -10px rgba(0,0,0,.6)
-}
-
-.glass:hover{
-  border-color:rgba(56,189,248,.22)
-}
-
-.gold-accent{
-  color:var(--gold)
-}
-
-.gold-line{
-  border-color:var(--gold-line)!important
-}
-
-.gold-bg{
-  background:var(--gold-soft)
-}
-
-.input{
-  width:100%;
-  background:#0A1226;
-  border:1px solid var(--border2);
-  border-radius:12px;
-  padding:11px 12px;
-  color:#fff;
-  font-size:14px;
-  outline:none
-}
-
-.input:focus{
-  border-color:#38BDF8;
-  box-shadow:0 0 0 3px rgba(56,189,248,.14)
-}
-
-.input::-moz-placeholder{
-  color:#64748B
-}
-
-.input::placeholder{
-  color:#64748B
-}
-
-.label{
-  font-size:12px;
-  font-weight:700;
-  color:#CBD5E1;
-  letter-spacing:.02em;
-  display:block;
-  margin-bottom:6px
-}
-
-.btn{
-  border-radius:12px;
-  padding:11px 14px;
-  font-weight:700;
-  font-size:13px;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  gap:8px;
-  cursor:pointer;
-  border:1px solid transparent;
-  transition:.15s
-}
-
-.btn:active{
-  transform:translateY(1px)
-}
-
-.btn-primary{
-  background:linear-gradient(90deg,#2563EB,#0EA5E9);
-  color:#fff;
-  box-shadow:0 8px 20px -8px rgba(37,99,235,.8)
-}
-
-.btn-dark{
-  background:#0C1426;
-  border-color:var(--border2);
-  color:#E2E8F0
-}
-
-.btn-gold{
-  background:var(--gold);
-  color:#0A1226
-}
-
-.btn:disabled{
-  opacity:.55;
-  cursor:not-allowed;
-  transform:none
-}
-
-.chip{
-  font-size:11px;
-  font-weight:800;
-  padding:4px 8px;
-  border-radius:999px;
-  white-space:nowrap
-}
-
-.table th{
-  font-size:11px;
-  text-transform:uppercase;
-  letter-spacing:.06em;
-  color:#94A3B8;
-  text-align:left;
-  padding:10px 8px;
-  border-bottom:1px solid var(--border)
-}
-
-.table td{
-  padding:11px 8px;
-  border-bottom:1px solid rgba(30,45,74,.6);
-  vertical-align:top
-}
-
-.scroll-x{
-  overflow-x:auto;
-  scrollbar-width:thin
-}
-
-::-webkit-scrollbar{
-  width:6px;
-  height:6px
-}
-
-::-webkit-scrollbar-thumb{
-  background:#1E2D4A;
-  border-radius:999px
-}
-
-.help{
-  cursor:help;
-  -webkit-text-decoration:underline dotted rgba(201,168,106,.7);
-          text-decoration:underline dotted rgba(201,168,106,.7);
-  text-underline-offset:3px
-}
-
-.kbd{
-  font-size:11px;
-  background:#0A1226;
-  border:1px solid var(--border);
-  padding:2px 6px;
-  border-radius:6px;
-  color:#CBD5E1
-}
-
-.hover\:bg-slate-800\/60:hover{
-  background-color: rgb(30 41 59 / 0.6);
-}
-
-.hover\:text-white:hover{
-  --tw-text-opacity: 1;
-  color: rgb(255 255 255 / var(--tw-text-opacity, 1));
-}
-
-.focus\:outline-none:focus{
-  outline: 2px solid transparent;
-  outline-offset: 2px;
-}
-
-@media (min-width: 640px){
-  .sm\:col-span-1{
-    grid-column: span 1 / span 1;
-  }
-
-  .sm\:col-span-2{
-    grid-column: span 2 / span 2;
-  }
-
-  .sm\:-mx-6{
-    margin-left: -1.5rem;
-    margin-right: -1.5rem;
-  }
-
-  .sm\:grid-cols-2{
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .sm\:grid-cols-3{
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .sm\:grid-cols-5{
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-
-  .sm\:flex-row{
-    flex-direction: row;
-  }
-
-  .sm\:items-center{
-    align-items: center;
-  }
-
-  .sm\:p-6{
-    padding: 1.5rem;
-  }
-
-  .sm\:px-6{
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
-  }
-
-  .sm\:text-2xl{
-    font-size: 1.5rem;
-    line-height: 2rem;
-  }
-}
-
-@media (min-width: 768px){
-  .md\:grid-cols-2{
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .md\:grid-cols-3{
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .md\:flex-row{
-    flex-direction: row;
-  }
-
-  .md\:items-center{
-    align-items: center;
-  }
-}
-
-@media (min-width: 1024px){
-  .lg\:col-span-2{
-    grid-column: span 2 / span 2;
-  }
-
-  .lg\:-mx-8{
-    margin-left: -2rem;
-    margin-right: -2rem;
-  }
-
-  .lg\:block{
-    display: block;
-  }
-
-  .lg\:hidden{
-    display: none;
-  }
-
-  .lg\:min-h-screen{
-    min-height: 100vh;
-  }
-
-  .lg\:w-\[264px\]{
-    width: 264px;
-  }
-
-  .lg\:grid-cols-3{
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .lg\:grid-cols-4{
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .lg\:grid-cols-5{
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-
-  .lg\:flex-row{
-    flex-direction: row;
-  }
-
-  .lg\:flex-col{
-    flex-direction: column;
-  }
-
-  .lg\:border-b-0{
-    border-bottom-width: 0px;
-  }
-
-  .lg\:border-r{
-    border-right-width: 1px;
-  }
-
-  .lg\:p-4{
-    padding: 1rem;
-  }
-
-  .lg\:p-5{
-    padding: 1.25rem;
-  }
-
-  .lg\:p-8{
-    padding: 2rem;
-  }
-
-  .lg\:px-8{
-    padding-left: 2rem;
-    padding-right: 2rem;
-  }
-}
-
-@media (min-width: 1280px){
-  .xl\:grid-cols-4{
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-</style>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOVACORE | Sistema Operativo y Financiero</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Chart.js para gráficas financieras interactivas -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="tailwind.config.js"></script>
+  <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-  <div id="root"></div>
-  
-  <script type="module">var Xp=Object.create;var{getPrototypeOf:Yp,defineProperty:ho,getOwnPropertyNames:Zp}=Object;var Jp=Object.prototype.hasOwnProperty;var dt=(e,t,n)=>{n=e!=null?Xp(Yp(e)):{};let r=t||!e||!e.__esModule?ho(n,"default",{value:e,enumerable:!0}):n;for(let l of Zp(e))if(!Jp.call(r,l))ho(r,l,{get:()=>e[l],enumerable:!0});return r};var Pl=(e,t)=>()=>(t||e((t={exports:{}}).exports,t),t.exports);var qp=(e,t)=>{for(var n in t)ho(e,n,{get:t[n],enumerable:!0,configurable:!0,set:(r)=>t[n]=()=>r})};var jp=(e,t)=>()=>(e&&(t=e(e=0)),t);var nn=Pl((vm)=>{var hr=Symbol.for("react.element"),em=Symbol.for("react.portal"),tm=Symbol.for("react.fragment"),nm=Symbol.for("react.strict_mode"),rm=Symbol.for("react.profiler"),lm=Symbol.for("react.provider"),am=Symbol.for("react.context"),om=Symbol.for("react.forward_ref"),im=Symbol.for("react.suspense"),um=Symbol.for("react.memo"),sm=Symbol.for("react.lazy"),Ns=Symbol.iterator;function cm(e){if(e===null||typeof e!=="object")return null;return e=Ns&&e[Ns]||e["@@iterator"],typeof e==="function"?e:null}var Ss={isMounted:function(){return!1},enqueueForceUpdate:function(){},enqueueReplaceState:function(){},enqueueSetState:function(){}},Cs=Object.assign,Es={};function _n(e,t,n){this.props=e,this.context=t,this.refs=Es,this.updater=n||Ss}_n.prototype.isReactComponent={};_n.prototype.setState=function(e,t){if(typeof e!=="object"&&typeof e!=="function"&&e!=null)throw Error("setState(...): takes an object of state variables to update or a function which returns an object of state variables.");this.updater.enqueueSetState(this,e,t,"setState")};_n.prototype.forceUpdate=function(e){this.updater.enqueueForceUpdate(this,e,"forceUpdate")};function xs(){}xs.prototype=_n.prototype;function yo(e,t,n){this.props=e,this.context=t,this.refs=Es,this.updater=n||Ss}var No=yo.prototype=new xs;No.constructor=yo;Cs(No,_n.prototype);No.isPureReactComponent=!0;var ws=Array.isArray,Ps=Object.prototype.hasOwnProperty,wo={current:null},_s={key:!0,ref:!0,__self:!0,__source:!0};function Ds(e,t,n){var r,l={},a=null,o=null;if(t!=null)for(r in t.ref!==void 0&&(o=t.ref),t.key!==void 0&&(a=""+t.key),t)Ps.call(t,r)&&!_s.hasOwnProperty(r)&&(l[r]=t[r]);var s=arguments.length-2;if(s===1)l.children=n;else if(1<s){for(var c=Array(s),p=0;p<s;p++)c[p]=arguments[p+2];l.children=c}if(e&&e.defaultProps)for(r in s=e.defaultProps,s)l[r]===void 0&&(l[r]=s[r]);return{$$typeof:hr,type:e,key:a,ref:o,props:l,_owner:wo.current}}function dm(e,t){return{$$typeof:hr,type:e.type,key:t,ref:e.ref,props:e.props,_owner:e._owner}}function ko(e){return typeof e==="object"&&e!==null&&e.$$typeof===hr}function fm(e){var t={"=":"=0",":":"=2"};return"$"+e.replace(/[=:]/g,function(n){return t[n]})}var ks=/\/+/g;function go(e,t){return typeof e==="object"&&e!==null&&e.key!=null?fm(""+e.key):t.toString(36)}function Dl(e,t,n,r,l){var a=typeof e;if(a==="undefined"||a==="boolean")e=null;var o=!1;if(e===null)o=!0;else switch(a){case"string":case"number":o=!0;break;case"object":switch(e.$$typeof){case hr:case em:o=!0}}if(o)return o=e,l=l(o),e=r===""?"."+go(o,0):r,ws(l)?(n="",e!=null&&(n=e.replace(ks,"$&/")+"/"),Dl(l,t,n,"",function(p){return p})):l!=null&&(ko(l)&&(l=dm(l,n+(!l.key||o&&o.key===l.key?"":(""+l.key).replace(ks,"$&/")+"/")+e)),t.push(l)),1;if(o=0,r=r===""?".":r+":",ws(e))for(var s=0;s<e.length;s++){a=e[s];var c=r+go(a,s);o+=Dl(a,t,n,c,l)}else if(c=cm(e),typeof c==="function")for(e=c.call(e),s=0;!(a=e.next()).done;)a=a.value,c=r+go(a,s++),o+=Dl(a,t,n,c,l);else if(a==="object")throw t=String(e),Error("Objects are not valid as a React child (found: "+(t==="[object Object]"?"object with keys {"+Object.keys(e).join(", ")+"}":t)+"). If you meant to render a collection of children, use an array instead.");return o}function _l(e,t,n){if(e==null)return e;var r=[],l=0;return Dl(e,r,"","",function(a){return t.call(n,a,l++)}),r}function pm(e){if(e._status===-1){var t=e._result;t=t(),t.then(function(n){if(e._status===0||e._status===-1)e._status=1,e._result=n},function(n){if(e._status===0||e._status===-1)e._status=2,e._result=n}),e._status===-1&&(e._status=0,e._result=t)}if(e._status===1)return e._result.default;throw e._result}var xe={current:null},bl={transition:null},mm={ReactCurrentDispatcher:xe,ReactCurrentBatchConfig:bl,ReactCurrentOwner:wo};function bs(){throw Error("act(...) is not supported in production builds of React.")}vm.Children={map:_l,forEach:function(e,t,n){_l(e,function(){t.apply(this,arguments)},n)},count:function(e){var t=0;return _l(e,function(){t++}),t},toArray:function(e){return _l(e,function(t){return t})||[]},only:function(e){if(!ko(e))throw Error("React.Children.only expected to receive a single React element child.");return e}};vm.Component=_n;vm.Fragment=tm;vm.Profiler=rm;vm.PureComponent=yo;vm.StrictMode=nm;vm.Suspense=im;vm.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED=mm;vm.act=bs;vm.cloneElement=function(e,t,n){if(e===null||e===void 0)throw Error("React.cloneElement(...): The argument must be a React element, but you passed "+e+".");var r=Cs({},e.props),l=e.key,a=e.ref,o=e._owner;if(t!=null){if(t.ref!==void 0&&(a=t.ref,o=wo.current),t.key!==void 0&&(l=""+t.key),e.type&&e.type.defaultProps)var s=e.type.defaultProps;for(c in t)Ps.call(t,c)&&!_s.hasOwnProperty(c)&&(r[c]=t[c]===void 0&&s!==void 0?s[c]:t[c])}var c=arguments.length-2;if(c===1)r.children=n;else if(1<c){s=Array(c);for(var p=0;p<c;p++)s[p]=arguments[p+2];r.children=s}return{$$typeof:hr,type:e.type,key:l,ref:a,props:r,_owner:o}};vm.createContext=function(e){return e={$$typeof:am,_currentValue:e,_currentValue2:e,_threadCount:0,Provider:null,Consumer:null,_defaultValue:null,_globalName:null},e.Provider={$$typeof:lm,_context:e},e.Consumer=e};vm.createElement=Ds;vm.createFactory=function(e){var t=Ds.bind(null,e);return t.type=e,t};vm.createRef=function(){return{current:null}};vm.forwardRef=function(e){return{$$typeof:om,render:e}};vm.isValidElement=ko;vm.lazy=function(e){return{$$typeof:sm,_payload:{_status:-1,_result:e},_init:pm}};vm.memo=function(e,t){return{$$typeof:um,type:e,compare:t===void 0?null:t}};vm.startTransition=function(e){var t=bl.transition;bl.transition={};try{e()}finally{bl.transition=t}};vm.unstable_act=bs;vm.useCallback=function(e,t){return xe.current.useCallback(e,t)};vm.useContext=function(e){return xe.current.useContext(e)};vm.useDebugValue=function(){};vm.useDeferredValue=function(e){return xe.current.useDeferredValue(e)};vm.useEffect=function(e,t){return xe.current.useEffect(e,t)};vm.useId=function(){return xe.current.useId()};vm.useImperativeHandle=function(e,t,n){return xe.current.useImperativeHandle(e,t,n)};vm.useInsertionEffect=function(e,t){return xe.current.useInsertionEffect(e,t)};vm.useLayoutEffect=function(e,t){return xe.current.useLayoutEffect(e,t)};vm.useMemo=function(e,t){return xe.current.useMemo(e,t)};vm.useReducer=function(e,t,n){return xe.current.useReducer(e,t,n)};vm.useRef=function(e){return xe.current.useRef(e)};vm.useState=function(e){return xe.current.useState(e)};vm.useSyncExternalStore=function(e,t,n){return xe.current.useSyncExternalStore(e,t,n)};vm.useTransition=function(){return xe.current.useTransition()};vm.version="18.3.1"});var Fs=Pl((jm)=>{function Co(e,t){var n=e.length;e.push(t);e:for(;0<n;){var r=n-1>>>1,l=e[r];if(0<Tl(l,t))e[r]=t,e[n]=l,n=r;else break e}}function Ye(e){return e.length===0?null:e[0]}function Il(e){if(e.length===0)return null;var t=e[0],n=e.pop();if(n!==t){e[0]=n;e:for(var r=0,l=e.length,a=l>>>1;r<a;){var o=2*(r+1)-1,s=e[o],c=o+1,p=e[c];if(0>Tl(s,n))c<l&&0>Tl(p,s)?(e[r]=p,e[c]=n,r=c):(e[r]=s,e[o]=n,r=o);else if(c<l&&0>Tl(p,n))e[r]=p,e[c]=n,r=c;else break e}}return t}function Tl(e,t){var n=e.sortIndex-t.sortIndex;return n!==0?n:e.id-t.id}if(typeof performance==="object"&&typeof performance.now==="function")Eo=performance,jm.unstable_now=function(){return Eo.now()};else zl=Date,xo=zl.now(),jm.unstable_now=function(){return zl.now()-xo};var Eo,zl,xo,at=[],_t=[],qm=1,He=null,ye=3,Ll=!1,rn=!1,yr=!1,zs=typeof setTimeout==="function"?setTimeout:null,Ms=typeof clearTimeout==="function"?clearTimeout:null,Ts=typeof setImmediate<"u"?setImmediate:null;typeof navigator<"u"&&navigator.scheduling!==void 0&&navigator.scheduling.isInputPending!==void 0&&navigator.scheduling.isInputPending.bind(navigator.scheduling);function Po(e){for(var t=Ye(_t);t!==null;){if(t.callback===null)Il(_t);else if(t.startTime<=e)Il(_t),t.sortIndex=t.expirationTime,Co(at,t);else break;t=Ye(_t)}}function Do(e){if(yr=!1,Po(e),!rn)if(Ye(at)!==null)rn=!0,To(bo);else{var t=Ye(_t);t!==null&&zo(Do,t.startTime-e)}}function bo(e,t){rn=!1,yr&&(yr=!1,Ms(Nr),Nr=-1),Ll=!0;var n=ye;try{Po(t);for(He=Ye(at);He!==null&&(!(He.expirationTime>t)||e&&!Ls());){var r=He.callback;if(typeof r==="function"){He.callback=null,ye=He.priorityLevel;var l=r(He.expirationTime<=t);t=jm.unstable_now(),typeof l==="function"?He.callback=l:He===Ye(at)&&Il(at),Po(t)}else Il(at);He=Ye(at)}if(He!==null)var a=!0;else{var o=Ye(_t);o!==null&&zo(Do,o.startTime-t),a=!1}return a}finally{He=null,ye=n,Ll=!1}}var Fl=!1,Ml=null,Nr=-1,Rs=5,Is=-1;function Ls(){return jm.unstable_now()-Is<Rs?!1:!0}function So(){if(Ml!==null){var e=jm.unstable_now();Is=e;var t=!0;try{t=Ml(!0,e)}finally{t?gr():(Fl=!1,Ml=null)}}else Fl=!1}var gr;if(typeof Ts==="function")gr=function(){Ts(So)};else if(typeof MessageChannel<"u")Rl=new MessageChannel,_o=Rl.port2,Rl.port1.onmessage=So,gr=function(){_o.postMessage(null)};else gr=function(){zs(So,0)};var Rl,_o;function To(e){Ml=e,Fl||(Fl=!0,gr())}function zo(e,t){Nr=zs(function(){e(jm.unstable_now())},t)}jm.unstable_IdlePriority=5;jm.unstable_ImmediatePriority=1;jm.unstable_LowPriority=4;jm.unstable_NormalPriority=3;jm.unstable_Profiling=null;jm.unstable_UserBlockingPriority=2;jm.unstable_cancelCallback=function(e){e.callback=null};jm.unstable_continueExecution=function(){rn||Ll||(rn=!0,To(bo))};jm.unstable_forceFrameRate=function(e){0>e||125<e?console.error("forceFrameRate takes a positive int between 0 and 125, forcing frame rates higher than 125 fps is not supported"):Rs=0<e?Math.floor(1000/e):5};jm.unstable_getCurrentPriorityLevel=function(){return ye};jm.unstable_getFirstCallbackNode=function(){return Ye(at)};jm.unstable_next=function(e){switch(ye){case 1:case 2:case 3:var t=3;break;default:t=ye}var n=ye;ye=t;try{return e()}finally{ye=n}};jm.unstable_pauseExecution=function(){};jm.unstable_requestPaint=function(){};jm.unstable_runWithPriority=function(e,t){switch(e){case 1:case 2:case 3:case 4:case 5:break;default:e=3}var n=ye;ye=e;try{return t()}finally{ye=n}};jm.unstable_scheduleCallback=function(e,t,n){var r=jm.unstable_now();switch(typeof n==="object"&&n!==null?(n=n.delay,n=typeof n==="number"&&0<n?r+n:r):n=r,e){case 1:var l=-1;break;case 2:l=250;break;case 5:l=1073741823;break;case 4:l=1e4;break;default:l=5000}return l=n+l,e={id:qm++,callback:t,priorityLevel:e,startTime:n,expirationTime:l,sortIndex:-1},n>r?(e.sortIndex=n,Co(_t,e),Ye(at)===null&&e===Ye(_t)&&(yr?(Ms(Nr),Nr=-1):yr=!0,zo(Do,n-r))):(e.sortIndex=l,Co(at,e),rn||Ll||(rn=!0,To(bo))),e};jm.unstable_shouldYield=Ls;jm.unstable_wrapCallback=function(e){var t=ye;return function(){var n=ye;ye=t;try{return e.apply(this,arguments)}finally{ye=n}}}});var Ou={};qp(Ou,{version:()=>Jf,unstable_renderSubtreeIntoContainer:()=>Zf,unstable_batchedUpdates:()=>Yf,unmountComponentAtNode:()=>Xf,render:()=>Gf,hydrateRoot:()=>Kf,hydrate:()=>Wf,flushSync:()=>Qf,findDOMNode:()=>Uf,createRoot:()=>Hf,createPortal:()=>Bf,__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED:()=>Vf});function k(e){for(var t="https://reactjs.org/docs/error-decoder.html?invariant="+e,n=1;n<arguments.length;n++)t+="&args[]="+encodeURIComponent(arguments[n]);return"Minified React error #"+e+"; visit "+t+" for the full message or use the non-minified dev environment for full errors and additional helpful warnings."}function yn(e,t){Yn(e,t),Yn(e+"Capture",t)}function Yn(e,t){Qr[e]=t;for(e=0;e<t.length;e++)Hc.add(t[e])}function N0(e){if(jo.call(As,e))return!0;if(jo.call(Os,e))return!1;if(y0.test(e))return As[e]=!0;return Os[e]=!0,!1}function w0(e,t,n,r){if(n!==null&&n.type===0)return!1;switch(typeof t){case"function":case"symbol":return!0;case"boolean":if(r)return!1;if(n!==null)return!n.acceptsBooleans;return e=e.toLowerCase().slice(0,5),e!=="data-"&&e!=="aria-";default:return!1}}function k0(e,t,n,r){if(t===null||typeof t>"u"||w0(e,t,n,r))return!0;if(r)return!1;if(n!==null)switch(n.type){case 3:return!t;case 4:return t===!1;case 5:return isNaN(t);case 6:return isNaN(t)||1>t}return!1}function De(e,t,n,r,l,a,o){this.acceptsBooleans=t===2||t===3||t===4,this.attributeName=r,this.attributeNamespace=l,this.mustUseProperty=n,this.propertyName=e,this.type=t,this.sanitizeURL=a,this.removeEmptyString=o}function Xi(e){return e[1].toUpperCase()}function Yi(e,t,n,r){var l=ge.hasOwnProperty(t)?ge[t]:null;if(l!==null?l.type!==0:r||!(2<t.length)||t[0]!=="o"&&t[0]!=="O"||t[1]!=="n"&&t[1]!=="N")k0(t,n,l,r)&&(n=null),r||l===null?N0(t)&&(n===null?e.removeAttribute(t):e.setAttribute(t,""+n)):l.mustUseProperty?e[l.propertyName]=n===null?l.type===3?!1:"":n:(t=l.attributeName,r=l.attributeNamespace,n===null?e.removeAttribute(t):(l=l.type,n=l===3||l===4&&n===!0?"":""+n,r?e.setAttributeNS(r,t,n):e.setAttribute(t,n)))}function wr(e){if(e===null||typeof e!=="object")return null;return e=$s&&e[$s]||e["@@iterator"],typeof e==="function"?e:null}function _r(e){if(Mo===void 0)try{throw Error()}catch(n){var t=n.stack.trim().match(/\n( *(at )?)/);Mo=t&&t[1]||""}return`
-`+Mo+e}function Io(e,t){if(!e||Ro)return"";Ro=!0;var n=Error.prepareStackTrace;Error.prepareStackTrace=void 0;try{if(t)if(t=function(){throw Error()},Object.defineProperty(t.prototype,"props",{set:function(){throw Error()}}),typeof Reflect==="object"&&Reflect.construct){try{Reflect.construct(t,[])}catch(p){var r=p}Reflect.construct(e,[],t)}else{try{t.call()}catch(p){r=p}e.call(t.prototype)}else{try{throw Error()}catch(p){r=p}e()}}catch(p){if(p&&r&&typeof p.stack==="string"){for(var l=p.stack.split(`
-`),a=r.stack.split(`
-`),o=l.length-1,s=a.length-1;1<=o&&0<=s&&l[o]!==a[s];)s--;for(;1<=o&&0<=s;o--,s--)if(l[o]!==a[s]){if(o!==1||s!==1)do if(o--,s--,0>s||l[o]!==a[s]){var c=`
-`+l[o].replace(" at new "," at ");return e.displayName&&c.includes("<anonymous>")&&(c=c.replace("<anonymous>",e.displayName)),c}while(1<=o&&0<=s);break}}}finally{Ro=!1,Error.prepareStackTrace=n}return(e=e?e.displayName||e.name:"")?_r(e):""}function S0(e){switch(e.tag){case 5:return _r(e.type);case 16:return _r("Lazy");case 13:return _r("Suspense");case 19:return _r("SuspenseList");case 0:case 2:case 15:return e=Io(e.type,!1),e;case 11:return e=Io(e.type.render,!1),e;case 1:return e=Io(e.type,!0),e;default:return""}}function ri(e){if(e==null)return null;if(typeof e==="function")return e.displayName||e.name||null;if(typeof e==="string")return e;switch(e){case Mn:return"Fragment";case zn:return"Portal";case ei:return"Profiler";case Zi:return"StrictMode";case ti:return"Suspense";case ni:return"SuspenseList"}if(typeof e==="object")switch(e.$$typeof){case Qc:return(e.displayName||"Context")+".Consumer";case Uc:return(e._context.displayName||"Context")+".Provider";case Ji:var t=e.render;return e=e.displayName,e||(e=t.displayName||t.name||"",e=e!==""?"ForwardRef("+e+")":"ForwardRef"),e;case qi:return t=e.displayName||null,t!==null?t:ri(e.type)||"Memo";case bt:t=e._payload,e=e._init;try{return ri(e(t))}catch(n){}}return null}function C0(e){var t=e.type;switch(e.tag){case 24:return"Cache";case 9:return(t.displayName||"Context")+".Consumer";case 10:return(t._context.displayName||"Context")+".Provider";case 18:return"DehydratedFragment";case 11:return e=t.render,e=e.displayName||e.name||"",t.displayName||(e!==""?"ForwardRef("+e+")":"ForwardRef");case 7:return"Fragment";case 5:return t;case 4:return"Portal";case 3:return"Root";case 6:return"Text";case 16:return ri(t);case 8:return t===Zi?"StrictMode":"Mode";case 22:return"Offscreen";case 12:return"Profiler";case 21:return"Scope";case 13:return"Suspense";case 19:return"SuspenseList";case 25:return"TracingMarker";case 1:case 0:case 17:case 2:case 14:case 15:if(typeof t==="function")return t.displayName||t.name||null;if(typeof t==="string")return t}return null}function Ut(e){switch(typeof e){case"boolean":case"number":case"string":case"undefined":return e;case"object":return e;default:return""}}function Kc(e){var t=e.type;return(e=e.nodeName)&&e.toLowerCase()==="input"&&(t==="checkbox"||t==="radio")}function E0(e){var t=Kc(e)?"checked":"value",n=Object.getOwnPropertyDescriptor(e.constructor.prototype,t),r=""+e[t];if(!e.hasOwnProperty(t)&&typeof n<"u"&&typeof n.get==="function"&&typeof n.set==="function"){var{get:l,set:a}=n;return Object.defineProperty(e,t,{configurable:!0,get:function(){return l.call(this)},set:function(o){r=""+o,a.call(this,o)}}),Object.defineProperty(e,t,{enumerable:n.enumerable}),{getValue:function(){return r},setValue:function(o){r=""+o},stopTracking:function(){e._valueTracker=null,delete e[t]}}}}function Al(e){e._valueTracker||(e._valueTracker=E0(e))}function Gc(e){if(!e)return!1;var t=e._valueTracker;if(!t)return!0;var n=t.getValue(),r="";return e&&(r=Kc(e)?e.checked?"true":"false":e.value),e=r,e!==n?(t.setValue(e),!0):!1}function sa(e){if(e=e||(typeof document<"u"?document:void 0),typeof e>"u")return null;try{return e.activeElement||e.body}catch(t){return e.body}}function li(e,t){var n=t.checked;return re({},t,{defaultChecked:void 0,defaultValue:void 0,value:void 0,checked:n!=null?n:e._wrapperState.initialChecked})}function Vs(e,t){var n=t.defaultValue==null?"":t.defaultValue,r=t.checked!=null?t.checked:t.defaultChecked;n=Ut(t.value!=null?t.value:n),e._wrapperState={initialChecked:r,initialValue:n,controlled:t.type==="checkbox"||t.type==="radio"?t.checked!=null:t.value!=null}}function Xc(e,t){t=t.checked,t!=null&&Yi(e,"checked",t,!1)}function ai(e,t){Xc(e,t);var n=Ut(t.value),r=t.type;if(n!=null)if(r==="number"){if(n===0&&e.value===""||e.value!=n)e.value=""+n}else e.value!==""+n&&(e.value=""+n);else if(r==="submit"||r==="reset"){e.removeAttribute("value");return}t.hasOwnProperty("value")?oi(e,t.type,n):t.hasOwnProperty("defaultValue")&&oi(e,t.type,Ut(t.defaultValue)),t.checked==null&&t.defaultChecked!=null&&(e.defaultChecked=!!t.defaultChecked)}function Bs(e,t,n){if(t.hasOwnProperty("value")||t.hasOwnProperty("defaultValue")){var r=t.type;if(!(r!=="submit"&&r!=="reset"||t.value!==void 0&&t.value!==null))return;t=""+e._wrapperState.initialValue,n||t===e.value||(e.value=t),e.defaultValue=t}n=e.name,n!==""&&(e.name=""),e.defaultChecked=!!e._wrapperState.initialChecked,n!==""&&(e.name=n)}function oi(e,t,n){if(t!=="number"||sa(e.ownerDocument)!==e)n==null?e.defaultValue=""+e._wrapperState.initialValue:e.defaultValue!==""+n&&(e.defaultValue=""+n)}function Un(e,t,n,r){if(e=e.options,t){t={};for(var l=0;l<n.length;l++)t["$"+n[l]]=!0;for(n=0;n<e.length;n++)l=t.hasOwnProperty("$"+e[n].value),e[n].selected!==l&&(e[n].selected=l),l&&r&&(e[n].defaultSelected=!0)}else{n=""+Ut(n),t=null;for(l=0;l<e.length;l++){if(e[l].value===n){e[l].selected=!0,r&&(e[l].defaultSelected=!0);return}t!==null||e[l].disabled||(t=e[l])}t!==null&&(t.selected=!0)}}function ii(e,t){if(t.dangerouslySetInnerHTML!=null)throw Error(k(91));return re({},t,{value:void 0,defaultValue:void 0,children:""+e._wrapperState.initialValue})}function Hs(e,t){var n=t.value;if(n==null){if(n=t.children,t=t.defaultValue,n!=null){if(t!=null)throw Error(k(92));if(Dr(n)){if(1<n.length)throw Error(k(93));n=n[0]}t=n}t==null&&(t=""),n=t}e._wrapperState={initialValue:Ut(n)}}function Yc(e,t){var n=Ut(t.value),r=Ut(t.defaultValue);n!=null&&(n=""+n,n!==e.value&&(e.value=n),t.defaultValue==null&&e.defaultValue!==n&&(e.defaultValue=n)),r!=null&&(e.defaultValue=""+r)}function Us(e){var t=e.textContent;t===e._wrapperState.initialValue&&t!==""&&t!==null&&(e.value=t)}function Zc(e){switch(e){case"svg":return"http://www.w3.org/2000/svg";case"math":return"http://www.w3.org/1998/Math/MathML";default:return"http://www.w3.org/1999/xhtml"}}function ui(e,t){return e==null||e==="http://www.w3.org/1999/xhtml"?Zc(t):e==="http://www.w3.org/2000/svg"&&t==="foreignObject"?"http://www.w3.org/1999/xhtml":e}function Wr(e,t){if(t){var n=e.firstChild;if(n&&n===e.lastChild&&n.nodeType===3){n.nodeValue=t;return}}e.textContent=t}function qc(e,t,n){return t==null||typeof t==="boolean"||t===""?"":n||typeof t!=="number"||t===0||Lr.hasOwnProperty(e)&&Lr[e]?(""+t).trim():t+"px"}function jc(e,t){e=e.style;for(var n in t)if(t.hasOwnProperty(n)){var r=n.indexOf("--")===0,l=qc(n,t[n],r);n==="float"&&(n="cssFloat"),r?e.setProperty(n,l):e[n]=l}}function si(e,t){if(t){if(P0[e]&&(t.children!=null||t.dangerouslySetInnerHTML!=null))throw Error(k(137,e));if(t.dangerouslySetInnerHTML!=null){if(t.children!=null)throw Error(k(60));if(typeof t.dangerouslySetInnerHTML!=="object"||!("__html"in t.dangerouslySetInnerHTML))throw Error(k(61))}if(t.style!=null&&typeof t.style!=="object")throw Error(k(62))}}function ci(e,t){if(e.indexOf("-")===-1)return typeof t.is==="string";switch(e){case"annotation-xml":case"color-profile":case"font-face":case"font-face-src":case"font-face-uri":case"font-face-format":case"font-face-name":case"missing-glyph":return!1;default:return!0}}function ji(e){return e=e.target||e.srcElement||window,e.correspondingUseElement&&(e=e.correspondingUseElement),e.nodeType===3?e.parentNode:e}function Qs(e){if(e=sl(e)){if(typeof fi!=="function")throw Error(k(280));var t=e.stateNode;t&&(t=Oa(t),fi(e.stateNode,e.type,t))}}function ed(e){Qn?Wn?Wn.push(e):Wn=[e]:Qn=e}function td(){if(Qn){var e=Qn,t=Wn;if(Wn=Qn=null,Qs(e),t)for(e=0;e<t.length;e++)Qs(t[e])}}function nd(e,t){return e(t)}function rd(){}function ld(e,t,n){if(Lo)return e(t,n);Lo=!0;try{return nd(e,t,n)}finally{if(Lo=!1,Qn!==null||Wn!==null)rd(),td()}}function Kr(e,t){var n=e.stateNode;if(n===null)return null;var r=Oa(n);if(r===null)return null;n=r[t];e:switch(t){case"onClick":case"onClickCapture":case"onDoubleClick":case"onDoubleClickCapture":case"onMouseDown":case"onMouseDownCapture":case"onMouseMove":case"onMouseMoveCapture":case"onMouseUp":case"onMouseUpCapture":case"onMouseEnter":(r=!r.disabled)||(e=e.type,r=!(e==="button"||e==="input"||e==="select"||e==="textarea")),e=!r;break e;default:e=!1}if(e)return null;if(n&&typeof n!=="function")throw Error(k(231,t,typeof n));return n}function _0(e,t,n,r,l,a,o,s,c){var p=Array.prototype.slice.call(arguments,3);try{t.apply(n,p)}catch(g){this.onError(g)}}function b0(e,t,n,r,l,a,o,s,c){Fr=!1,ca=null,_0.apply(D0,arguments)}function T0(e,t,n,r,l,a,o,s,c){if(b0.apply(this,arguments),Fr){if(Fr){var p=ca;Fr=!1,ca=null}else throw Error(k(198));da||(da=!0,mi=p)}}function Nn(e){var t=e,n=e;if(e.alternate)for(;t.return;)t=t.return;else{e=t;do t=e,(t.flags&4098)!==0&&(n=t.return),e=t.return;while(e)}return t.tag===3?n:null}function ad(e){if(e.tag===13){var t=e.memoizedState;if(t===null&&(e=e.alternate,e!==null&&(t=e.memoizedState)),t!==null)return t.dehydrated}return null}function Ws(e){if(Nn(e)!==e)throw Error(k(188))}function z0(e){var t=e.alternate;if(!t){if(t=Nn(e),t===null)throw Error(k(188));return t!==e?null:e}for(var n=e,r=t;;){var l=n.return;if(l===null)break;var a=l.alternate;if(a===null){if(r=l.return,r!==null){n=r;continue}break}if(l.child===a.child){for(a=l.child;a;){if(a===n)return Ws(l),e;if(a===r)return Ws(l),t;a=a.sibling}throw Error(k(188))}if(n.return!==r.return)n=l,r=a;else{for(var o=!1,s=l.child;s;){if(s===n){o=!0,n=l,r=a;break}if(s===r){o=!0,r=l,n=a;break}s=s.sibling}if(!o){for(s=a.child;s;){if(s===n){o=!0,n=a,r=l;break}if(s===r){o=!0,r=a,n=l;break}s=s.sibling}if(!o)throw Error(k(189))}}if(n.alternate!==r)throw Error(k(190))}if(n.tag!==3)throw Error(k(188));return n.stateNode.current===n?e:t}function od(e){return e=z0(e),e!==null?id(e):null}function id(e){if(e.tag===5||e.tag===6)return e;for(e=e.child;e!==null;){var t=id(e);if(t!==null)return t;e=e.sibling}return null}function F0(e){if(st&&typeof st.onCommitFiberRoot==="function")try{st.onCommitFiberRoot(Ra,e,void 0,(e.current.flags&128)===128)}catch(t){}}function $0(e){return e>>>=0,e===0?32:31-(O0(e)/A0|0)|0}function br(e){switch(e&-e){case 1:return 1;case 2:return 2;case 4:return 4;case 8:return 8;case 16:return 16;case 32:return 32;case 64:case 128:case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:case 262144:case 524288:case 1048576:case 2097152:return e&4194240;case 4194304:case 8388608:case 16777216:case 33554432:case 67108864:return e&130023424;case 134217728:return 134217728;case 268435456:return 268435456;case 536870912:return 536870912;case 1073741824:return 1073741824;default:return e}}function pa(e,t){var n=e.pendingLanes;if(n===0)return 0;var r=0,l=e.suspendedLanes,a=e.pingedLanes,o=n&268435455;if(o!==0){var s=o&~l;s!==0?r=br(s):(a&=o,a!==0&&(r=br(a)))}else o=n&~l,o!==0?r=br(o):a!==0&&(r=br(a));if(r===0)return 0;if(t!==0&&t!==r&&(t&l)===0&&(l=r&-r,a=t&-t,l>=a||l===16&&(a&4194240)!==0))return t;if((r&4)!==0&&(r|=n&16),t=e.entangledLanes,t!==0)for(e=e.entanglements,t&=r;0<t;)n=31-et(t),l=1<<n,r|=e[n],t&=~l;return r}function V0(e,t){switch(e){case 1:case 2:case 4:return t+250;case 8:case 16:case 32:case 64:case 128:case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:case 262144:case 524288:case 1048576:case 2097152:return t+5000;case 4194304:case 8388608:case 16777216:case 33554432:case 67108864:return-1;case 134217728:case 268435456:case 536870912:case 1073741824:return-1;default:return-1}}function B0(e,t){for(var{suspendedLanes:n,pingedLanes:r,expirationTimes:l,pendingLanes:a}=e;0<a;){var o=31-et(a),s=1<<o,c=l[o];if(c===-1){if((s&n)===0||(s&r)!==0)l[o]=V0(s,t)}else c<=t&&(e.expiredLanes|=s);a&=~s}}function vi(e){return e=e.pendingLanes&-1073741825,e!==0?e:e&1073741824?1073741824:0}function dd(){var e=Vl;return Vl<<=1,(Vl&4194240)===0&&(Vl=64),e}function Fo(e){for(var t=[],n=0;31>n;n++)t.push(e);return t}function il(e,t,n){e.pendingLanes|=t,t!==536870912&&(e.suspendedLanes=0,e.pingedLanes=0),e=e.eventTimes,t=31-et(t),e[t]=n}function H0(e,t){var n=e.pendingLanes&~t;e.pendingLanes=t,e.suspendedLanes=0,e.pingedLanes=0,e.expiredLanes&=t,e.mutableReadLanes&=t,e.entangledLanes&=t,t=e.entanglements;var r=e.eventTimes;for(e=e.expirationTimes;0<n;){var l=31-et(n),a=1<<l;t[l]=0,r[l]=-1,e[l]=-1,n&=~a}}function tu(e,t){var n=e.entangledLanes|=t;for(e=e.entanglements;n;){var r=31-et(n),l=1<<r;l&t|e[r]&t&&(e[r]|=t),n&=~l}}function fd(e){return e&=-e,1<e?4<e?(e&268435455)!==0?16:536870912:4:1}function Gs(e,t){switch(e){case"focusin":case"focusout":Lt=null;break;case"dragenter":case"dragleave":Ft=null;break;case"mouseover":case"mouseout":Ot=null;break;case"pointerover":case"pointerout":Gr.delete(t.pointerId);break;case"gotpointercapture":case"lostpointercapture":Xr.delete(t.pointerId)}}function kr(e,t,n,r,l,a){if(e===null||e.nativeEvent!==a)return e={blockedOn:t,domEventName:n,eventSystemFlags:r,nativeEvent:a,targetContainers:[l]},t!==null&&(t=sl(t),t!==null&&nu(t)),e;return e.eventSystemFlags|=r,t=e.targetContainers,l!==null&&t.indexOf(l)===-1&&t.push(l),e}function Q0(e,t,n,r,l){switch(t){case"focusin":return Lt=kr(Lt,e,t,n,r,l),!0;case"dragenter":return Ft=kr(Ft,e,t,n,r,l),!0;case"mouseover":return Ot=kr(Ot,e,t,n,r,l),!0;case"pointerover":var a=l.pointerId;return Gr.set(a,kr(Gr.get(a)||null,e,t,n,r,l)),!0;case"gotpointercapture":return a=l.pointerId,Xr.set(a,kr(Xr.get(a)||null,e,t,n,r,l)),!0}return!1}function gd(e){var t=un(e.target);if(t!==null){var n=Nn(t);if(n!==null){if(t=n.tag,t===13){if(t=ad(n),t!==null){e.blockedOn=t,hd(e.priority,function(){md(n)});return}}else if(t===3&&n.stateNode.current.memoizedState.isDehydrated){e.blockedOn=n.tag===3?n.stateNode.containerInfo:null;return}}}e.blockedOn=null}function ql(e){if(e.blockedOn!==null)return!1;for(var t=e.targetContainers;0<t.length;){var n=gi(e.domEventName,e.eventSystemFlags,t[0],e.nativeEvent);if(n===null){n=e.nativeEvent;var r=new n.constructor(n.type,n);di=r,n.target.dispatchEvent(r),di=null}else return t=sl(n),t!==null&&nu(t),e.blockedOn=n,!1;t.shift()}return!0}function Xs(e,t,n){ql(e)&&n.delete(t)}function W0(){hi=!1,Lt!==null&&ql(Lt)&&(Lt=null),Ft!==null&&ql(Ft)&&(Ft=null),Ot!==null&&ql(Ot)&&(Ot=null),Gr.forEach(Xs),Xr.forEach(Xs)}function Sr(e,t){e.blockedOn===t&&(e.blockedOn=null,hi||(hi=!0,j.unstable_scheduleCallback(j.unstable_NormalPriority,W0)))}function Yr(e){function t(l){return Sr(l,e)}if(0<Hl.length){Sr(Hl[0],e);for(var n=1;n<Hl.length;n++){var r=Hl[n];r.blockedOn===e&&(r.blockedOn=null)}}Lt!==null&&Sr(Lt,e),Ft!==null&&Sr(Ft,e),Ot!==null&&Sr(Ot,e),Gr.forEach(t),Xr.forEach(t);for(n=0;n<zt.length;n++)r=zt[n],r.blockedOn===e&&(r.blockedOn=null);for(;0<zt.length&&(n=zt[0],n.blockedOn===null);)gd(n),n.blockedOn===null&&zt.shift()}function K0(e,t,n,r){var l=U,a=Kn.transition;Kn.transition=null;try{U=1,ru(e,t,n,r)}finally{U=l,Kn.transition=a}}function G0(e,t,n,r){var l=U,a=Kn.transition;Kn.transition=null;try{U=4,ru(e,t,n,r)}finally{U=l,Kn.transition=a}}function ru(e,t,n,r){if(ma){var l=gi(e,t,n,r);if(l===null)Ho(e,t,r,va,n),Gs(e,r);else if(Q0(l,e,t,n,r))r.stopPropagation();else if(Gs(e,r),t&4&&-1<U0.indexOf(e)){for(;l!==null;){var a=sl(l);if(a!==null&&pd(a),a=gi(e,t,n,r),a===null&&Ho(e,t,r,va,n),a===l)break;l=a}l!==null&&r.stopPropagation()}else Ho(e,t,r,null,n)}}function gi(e,t,n,r){if(va=null,e=ji(r),e=un(e),e!==null)if(t=Nn(e),t===null)e=null;else if(n=t.tag,n===13){if(e=ad(t),e!==null)return e;e=null}else if(n===3){if(t.stateNode.current.memoizedState.isDehydrated)return t.tag===3?t.stateNode.containerInfo:null;e=null}else t!==e&&(e=null);return va=e,null}function yd(e){switch(e){case"cancel":case"click":case"close":case"contextmenu":case"copy":case"cut":case"auxclick":case"dblclick":case"dragend":case"dragstart":case"drop":case"focusin":case"focusout":case"input":case"invalid":case"keydown":case"keypress":case"keyup":case"mousedown":case"mouseup":case"paste":case"pause":case"play":case"pointercancel":case"pointerdown":case"pointerup":case"ratechange":case"reset":case"resize":case"seeked":case"submit":case"touchcancel":case"touchend":case"touchstart":case"volumechange":case"change":case"selectionchange":case"textInput":case"compositionstart":case"compositionend":case"compositionupdate":case"beforeblur":case"afterblur":case"beforeinput":case"blur":case"fullscreenchange":case"focus":case"hashchange":case"popstate":case"select":case"selectstart":return 1;case"drag":case"dragenter":case"dragexit":case"dragleave":case"dragover":case"mousemove":case"mouseout":case"mouseover":case"pointermove":case"pointerout":case"pointerover":case"scroll":case"toggle":case"touchmove":case"wheel":case"mouseenter":case"mouseleave":case"pointerenter":case"pointerleave":return 4;case"message":switch(I0()){case eu:return 1;case sd:return 4;case fa:case L0:return 16;case cd:return 536870912;default:return 16}default:return 16}}function Nd(){if(jl)return jl;var e,t=lu,n=t.length,r,l="value"in Rt?Rt.value:Rt.textContent,a=l.length;for(e=0;e<n&&t[e]===l[e];e++);var o=n-e;for(r=1;r<=o&&t[n-r]===l[a-r];r++);return jl=l.slice(e,1<r?1-r:void 0)}function ea(e){var t=e.keyCode;return"charCode"in e?(e=e.charCode,e===0&&t===13&&(e=13)):e=t,e===10&&(e=13),32<=e||e===13?e:0}function Ul(){return!0}function Ys(){return!1}function Ve(e){function t(n,r,l,a,o){this._reactName=n,this._targetInst=l,this.type=r,this.nativeEvent=a,this.target=o,this.currentTarget=null;for(var s in e)e.hasOwnProperty(s)&&(n=e[s],this[s]=n?n(a):a[s]);return this.isDefaultPrevented=(a.defaultPrevented!=null?a.defaultPrevented:a.returnValue===!1)?Ul:Ys,this.isPropagationStopped=Ys,this}return re(t.prototype,{preventDefault:function(){this.defaultPrevented=!0;var n=this.nativeEvent;n&&(n.preventDefault?n.preventDefault():typeof n.returnValue!=="unknown"&&(n.returnValue=!1),this.isDefaultPrevented=Ul)},stopPropagation:function(){var n=this.nativeEvent;n&&(n.stopPropagation?n.stopPropagation():typeof n.cancelBubble!=="unknown"&&(n.cancelBubble=!0),this.isPropagationStopped=Ul)},persist:function(){},isPersistent:Ul}),t}function ov(e){var t=this.nativeEvent;return t.getModifierState?t.getModifierState(e):(e=av[e])?!!t[e]:!1}function ou(){return ov}function kd(e,t){switch(e){case"keyup":return hv.indexOf(t.keyCode)!==-1;case"keydown":return t.keyCode!==229;case"keypress":case"mousedown":case"focusout":return!0;default:return!1}}function Sd(e){return e=e.detail,typeof e==="object"&&"data"in e?e.data:null}function yv(e,t){switch(e){case"compositionend":return Sd(t);case"keypress":if(t.which!==32)return null;return ec=!0,js;case"textInput":return e=t.data,e===js&&ec?null:e;default:return null}}function Nv(e,t){if(Rn)return e==="compositionend"||!iu&&kd(e,t)?(e=Nd(),jl=lu=Rt=null,Rn=!1,e):null;switch(e){case"paste":return null;case"keypress":if(!(t.ctrlKey||t.altKey||t.metaKey)||t.ctrlKey&&t.altKey){if(t.char&&1<t.char.length)return t.char;if(t.which)return String.fromCharCode(t.which)}return null;case"compositionend":return wd&&t.locale!=="ko"?null:t.data;default:return null}}function tc(e){var t=e&&e.nodeName&&e.nodeName.toLowerCase();return t==="input"?!!wv[e.type]:t==="textarea"?!0:!1}function Cd(e,t,n,r){ed(r),t=ha(t,"onChange"),0<t.length&&(n=new au("onChange","change",null,n,r),e.push({event:n,listeners:t}))}function kv(e){Id(e,0)}function La(e){var t=Fn(e);if(Gc(t))return e}function Sv(e,t){if(e==="change")return t}function nc(){Ar&&(Ar.detachEvent("onpropertychange",xd),Zr=Ar=null)}function xd(e){if(e.propertyName==="value"&&La(Zr)){var t=[];Cd(t,Zr,e,ji(e)),ld(kv,t)}}function Cv(e,t,n){e==="focusin"?(nc(),Ar=t,Zr=n,Ar.attachEvent("onpropertychange",xd)):e==="focusout"&&nc()}function Ev(e){if(e==="selectionchange"||e==="keyup"||e==="keydown")return La(Zr)}function xv(e,t){if(e==="click")return La(t)}function Pv(e,t){if(e==="input"||e==="change")return La(t)}function _v(e,t){return e===t&&(e!==0||1/e===1/t)||e!==e&&t!==t}function Jr(e,t){if(nt(e,t))return!0;if(typeof e!=="object"||e===null||typeof t!=="object"||t===null)return!1;var n=Object.keys(e),r=Object.keys(t);if(n.length!==r.length)return!1;for(r=0;r<n.length;r++){var l=n[r];if(!jo.call(t,l)||!nt(e[l],t[l]))return!1}return!0}function rc(e){for(;e&&e.firstChild;)e=e.firstChild;return e}function lc(e,t){var n=rc(e);e=0;for(var r;n;){if(n.nodeType===3){if(r=e+n.textContent.length,e<=t&&r>=t)return{node:n,offset:t-e};e=r}e:{for(;n;){if(n.nextSibling){n=n.nextSibling;break e}n=n.parentNode}n=void 0}n=rc(n)}}function Pd(e,t){return e&&t?e===t?!0:e&&e.nodeType===3?!1:t&&t.nodeType===3?Pd(e,t.parentNode):("contains"in e)?e.contains(t):e.compareDocumentPosition?!!(e.compareDocumentPosition(t)&16):!1:!1}function _d(){for(var e=window,t=sa();t instanceof e.HTMLIFrameElement;){try{var n=typeof t.contentWindow.location.href==="string"}catch(r){n=!1}if(n)e=t.contentWindow;else break;t=sa(e.document)}return t}function uu(e){var t=e&&e.nodeName&&e.nodeName.toLowerCase();return t&&(t==="input"&&(e.type==="text"||e.type==="search"||e.type==="tel"||e.type==="url"||e.type==="password")||t==="textarea"||e.contentEditable==="true")}function Dv(e){var t=_d(),n=e.focusedElem,r=e.selectionRange;if(t!==n&&n&&n.ownerDocument&&Pd(n.ownerDocument.documentElement,n)){if(r!==null&&uu(n)){if(t=r.start,e=r.end,e===void 0&&(e=t),"selectionStart"in n)n.selectionStart=t,n.selectionEnd=Math.min(e,n.value.length);else if(e=(t=n.ownerDocument||document)&&t.defaultView||window,e.getSelection){e=e.getSelection();var l=n.textContent.length,a=Math.min(r.start,l);r=r.end===void 0?a:Math.min(r.end,l),!e.extend&&a>r&&(l=r,r=a,a=l),l=lc(n,a);var o=lc(n,r);l&&o&&(e.rangeCount!==
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
+<body class="min-h-screen flex flex-col lg:flex-row selection:bg-blue-600 selection:text-white">
+
+  <!-- Toast / Notificación flotante -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==================== SHELL PRINCIPAL (BARRA LATERAL + HEADER) ==================== -->
+  <aside class="w-full lg:w-68 lg:min-h-screen bg-[#091020] border-b lg:border-b-0 lg:border-r border-slate-800/80 flex flex-col justify-between shrink-0 z-30">
+    <div>
+      <!-- Brand / Logo JASM -->
+      <div class="p-4 lg:p-5 flex items-center justify-between lg:justify-start gap-3 border-b border-slate-800/70">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-full bg-gradient-to-br from-[#0F2342] to-[#081224] border-2 border-[#D4AF37] flex items-center justify-center shadow-lg shadow-blue-950/60 shrink-0">
+            <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">
+              <rect x="6" y="18" width="3.5" height="7" rx="1" fill="#64748B"/>
+              <rect x="11.5" y="15" width="3.5" height="10" rx="1" fill="#94A3B8"/>
+              <rect x="17" y="12" width="3.5" height="13" rx="1" fill="#38BDF8"/>
+              <rect x="22.5" y="9" width="3.5" height="16" rx="1" fill="#10B981"/>
+              <path d="M6 15L13 11L17 13L25 6M25 6H20.5M25 6V10.5" stroke="#D4AF37" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-extrabold tracking-tight text-base text-white">JASM</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-500/15 text-sky-400 border border-sky-500/20">PRO</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-tight">Confianza que impulsa</p>
+          </div>
+        </div>
+
+        <!-- Botón rápido nuevo crédito en móvil -->
+        <button type="button" data-action="open-new-loan" class="lg:hidden px-3 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-blue-600/25 active:scale-95 transition">
+          <i data-lucide="plus" class="w-4 h-4"></i> Crédito
+        </button>
+      </div>
+
+      <!-- Navegación -->
+      <nav class="p-2 lg:p-4 flex lg:flex-col gap-1 overflow-x-auto">
+        <button type="button" data-tab="dashboard" id="nav-dashboard" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium bg-blue-600/15 text-sky-400 border border-sky-500/25 whitespace-nowrap transition">
+          <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0"></i>
+          <span>Dashboard</span>
+        </button>
+        <button type="button" data-tab="cobranza" id="nav-cobranza" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="wallet" class="w-4 h-4 shrink-0"></i>
+          <span>Cobranza del Día</span>
+          <span id="badgeCobrosHoy" class="ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400">0</span>
+        </button>
+        <button type="button" data-tab="clientes" id="nav-clientes" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
+          <span>Cartera & Clientes</span>
+        </button>
+        <button type="button" data-tab="balances" id="nav-balances" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="bar-chart-3" class="w-4 h-4 shrink-0"></i>
+          <span>Balances</span>
+        </button>
+        <button type="button" data-tab="caja" id="nav-caja" class="nav-btn flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent whitespace-nowrap transition">
+          <i data-lucide="landmark" class="w-4 h-4 shrink-0"></i>
+          <span>Caja & Reportes</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Pie de barra lateral (Solo Desktop) -->
+    <div class="hidden lg:block p-4 border-t border-slate-800/70 space-y-3">
+      <div class="p-3.5 rounded-xl bg-gradient-to-br from-blue-950/60 to-slate-900/90 border border-blue-800/30">
+        <div class="flex items-center justify-between text-xs text-slate-300 mb-1">
+          <span>Meta Cobranza Hoy</span>
+          <span id="sidebarMetaPct" class="font-bold text-emerald-400">0%</span>
+        </div>
+        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+          <div id="sidebarMetaBar" class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full transition-all duration-500" style="width: 0%"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2.5 px-2">
+        <div class="w-8 h-8 rounded-full bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-xs font-bold text-sky-400">JM</div>
+        <div class="overflow-hidden">
+          <p class="text-xs font-semibold text-white truncate">Admin JASM</p>
+          <p class="text-[11px] text-emerald-400 flex items-center gap-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span> En línea
+          </p>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Contenido Principal -->
+  <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">
+
+    <!-- Header superior contextual -->
+    <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div>
+        <div id="headerBusiness" class="flex items-center gap-2 text-xs text-sky-400 font-medium mb-1">
+          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+          <span>JASM MICROCRÉDITOS · SISTEMA OPERATIVO</span>
+        </div>
+        <h1 id="pageTitle" class="text-xl sm:text-2xl font-bold text-white tracking-tight">Resumen Ejecutivo</h1>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div id="roleBox" class="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-xs flex items-center gap-2">
+          <i data-lucide="shield" class="w-3.5 h-3.5 text-amber-400"></i>
+          <select id="activeUserRole" class="bg-transparent text-slate-200 font-semibold focus:outline-none cursor-pointer">
+            <option value="Director" class="bg-slate-900">Rol: Director (Admin)</option>
+            <option value="Gerente" class="bg-slate-900">Rol: Gerente</option>
+            <option value="Cobrador" class="bg-slate-900">Rol: Cobrador</option>
+          </select>
+        </div>
+
+        <button type="button" data-tab="caja" id="headerCajaBadge" class="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="headerCajaStatusText">Caja Abierta (08:00 - 22:00)</span>
+        </button>
+
+        <div id="dateBox" class="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 text-xs text-slate-300 flex items-center gap-2">
+          <i data-lucide="calendar" class="w-3.5 h-3.5 text-sky-400"></i>
+          <span id="currentDateLabel">Hoy</span>
+        </div>
+        <button type="button" data-action="open-new-loan" class="hidden lg:flex px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white text-sm font-semibold items-center gap-2 shadow-lg shadow-blue-600/25 transition active:scale-95">
+          <i data-lucide="plus-circle" class="w-4 h-4"></i>
+          <span>Nuevo Préstamo</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Contenedores vacíos: cada módulo inyecta aquí su propia plantilla HTML -->
+    <section id="view-dashboard" class="space-y-6"></section>
+    <section id="view-cobranza" class="hidden space-y-6"></section>
+    <section id="view-clientes" class="hidden space-y-6"></section>
+    <section id="view-balances" class="hidden space-y-6"></section>
+    <section id="view-caja" class="hidden space-y-6"></section>
+
+  </main>
+
+  <!-- ==================== MODAL: ESTADO DE CUENTA Y AMORTIZACIÓN IMPRIMIBLE ==================== -->
+  <div id="loanStatementModal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-4xl w-full shadow-2xl flex flex-col max-h-[94vh]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 no-print shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-blue-600/20 border border-[#D4AF37]/50 flex items-center justify-center text-[#D4AF37]">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-white">Estado de Cuenta y Tabla de Amortización</h3>
+            <p class="text-[11px] text-slate-400">Formato oficial listo para imprimir o guardar en PDF</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" data-action="print-loan-statement" class="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white text-xs font-bold shadow-lg shadow-blue-600/25 flex items-center gap-1.5 transition">
+            <i data-lucide="printer" class="w-4 h-4"></i>
+            <span>Imprimir / Guardar PDF</span>
+          </button>
+          <button type="button" data-close-modal="loanStatementModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3 sm:p-6 overflow-y-auto bg-slate-950/60">
+        <div id="jasmPrintSheet" class="bg-white text-slate-900 rounded-xl shadow-xl p-5 sm:p-8 mx-auto max-w-[820px] border border-slate-200 space-y-5">
+          <div class="flex items-start justify-between border-b-2 border-[#0F2342] pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl bg-[#0F2342] border-2 border-[#D4AF37] flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">
+                  <rect x="6" y="18" width="3.5" height="7" rx="1" fill="#94A3B8"/>
+                  <rect x="11.5" y="15" width="3.5" height="10" rx="1" fill="#CBD5E1"/>
+                  <rect x="17" y="12" width="3.5" height="13" rx="1" fill="#38BDF8"/>
+                  <rect x="22.5" y="9" width="3.5" height="16" rx="1" fill="#10B981"/>
+                  <path d="M6 15L13 11L17 13L25 6M25 6H20.5M25 6V10.5" stroke="#D4AF37" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div>
+                <div class="flex items-center gap-1.5">
+                  <span class="font-extrabold text-base tracking-tight text-[#0F2342]">JASM MICROCRÉDITOS</span>
+                  <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#0F2342] text-[#D4AF37]">OFICIAL</span>
+                </div>
+                <p class="text-[11px] text-slate-500">Confianza que impulsa · Tel: 55 6572 2423</p>
+              </div>
+            </div>
+            <div class="text-right">
+              <span class="text-[10px] font-bold uppercase tracking-widest text-[#D4AF37] block">Estado de Cuenta</span>
+              <h2 class="text-base sm:text-lg font-extrabold text-[#1E3A8A] tracking-tight">DETALLE DE PRÉSTAMO</h2>
+              <span id="stmtFechaEmision" class="text-[10px] text-slate-500">Emitido: Hoy</span>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-[#0F2342] to-[#1E3A8A] text-white px-4 py-2.5 rounded-xl">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2 h-2 rounded-full bg-[#D4AF37]"></span>
+              <span id="stmtClienteNombre" class="font-extrabold text-sm sm:text-base tracking-wide uppercase">NOMBRE DEL CLIENTE</span>
+            </div>
+            <span id="stmtCuotasPendientesBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-[#D4AF37]/20 text-[#FDE68A] border border-[#D4AF37]/50">
+              0 Cuotas pendientes
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200/90 text-xs">
+            <div class="space-y-1.5">
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Código/Ref.:</span><strong id="stmtCodigo" class="text-slate-800">JASM-001</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Capital actual:</span><strong id="stmtCapitalActual" class="text-slate-900">$0.00</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Próximo Pago:</span><strong id="stmtProximoPago" class="text-[#1E3A8A]">--/--/----</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Balance pendiente:</span><strong id="stmtBalancePendiente" class="text-slate-900">$0.00</strong></div>
+            </div>
+            <div class="space-y-1.5 sm:border-x sm:border-slate-200 sm:px-4">
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Fecha apertura:</span><strong id="stmtFechaApertura" class="text-slate-800">--/--/----</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Amortización:</span><strong class="text-slate-800">INTERÉS FIJO</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Capital inicial:</span><strong id="stmtCapitalInicial" class="text-slate-900">$0.00</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Total Por Saldar:</span><strong id="stmtTotalPorSaldar" class="text-slate-900">$0.00</strong></div>
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Cuotas:</span><strong id="stmtCuotasProgreso" class="text-slate-900">0/0</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Interés:</span><strong id="stmtTasaInteres" class="text-slate-800">0%</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Modalidad:</span><strong id="stmtModalidad" class="text-[#0F2342] uppercase">SEMANAL</strong></div>
+              <div class="flex justify-between sm:justify-start sm:gap-2"><span class="text-slate-500">Parcial pendiente:</span><strong id="stmtParcialPendiente" class="text-slate-800">$0</strong></div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#0F2342] flex items-center gap-1.5"><span class="w-1.5 h-4 rounded-full bg-[#D4AF37]"></span><span>Pagos realizados</span></h4>
+              <span id="stmtCobradorLabel" class="text-[11px] text-slate-500">Cobrador: —</span>
+            </div>
+            <div class="overflow-x-auto rounded-lg border border-slate-200">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead><tr class="bg-[#0F2342] text-white uppercase tracking-wider"><th class="py-2 px-2.5">Fecha</th><th class="py-2 px-2.5">Capital</th><th class="py-2 px-2.5">Interés</th><th class="py-2 px-2.5">Mora</th><th class="py-2 px-2.5">Descuento</th><th class="py-2 px-2.5">Total Pagado</th><th class="py-2 px-2.5 text-right">Capital Restante</th></tr></thead>
+                <tbody id="stmtPagosBody" class="divide-y divide-slate-200 bg-white text-slate-700"></tbody>
+              </table>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-sky-50 border border-sky-200/80 text-center">
+              <div><span class="text-[10px] text-slate-500 block">Total Capital Pagado</span><strong id="stmtTotalCapPagado" class="text-xs sm:text-sm font-extrabold text-slate-900">$0.00</strong></div>
+              <div><span class="text-[10px] text-slate-500 block">Total Interés Pagado</span><strong id="stmtTotalIntPagado" class="text-xs sm:text-sm font-extrabold text-slate-900">$0.00</strong></div>
+              <div><span class="text-[10px] text-slate-500 block">Total Mora Pagada</span><strong id="stmtTotalMoraPagada" class="text-xs sm:text-sm font-extrabold text-slate-900">$0</strong></div>
+              <div><span class="text-[10px] text-[#1E3A8A] font-semibold block">Total General</span><strong id="stmtTotalGeneralPagado" class="text-sm sm:text-base font-extrabold text-[#1E3A8A]">$0.00</strong></div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#0F2342] flex items-center gap-1.5"><span class="w-1.5 h-4 rounded-full bg-[#1E3A8A]"></span><span>Tabla de Amortización</span></h4>
+            <div class="overflow-x-auto rounded-lg border border-slate-200">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead><tr class="bg-[#1E3A8A] text-white uppercase tracking-wider"><th class="py-2 px-2.5">Cuota</th><th class="py-2 px-2.5">Fecha</th><th class="py-2 px-2.5">Capital</th><th class="py-2 px-2.5">Interés</th><th class="py-2 px-2.5">Cuota</th><th class="py-2 px-2.5">Balance</th><th class="py-2 px-2.5 text-right">Estado</th></tr></thead>
+                <tbody id="stmtAmortizacionBody" class="divide-y divide-slate-200 bg-white text-slate-700"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+            <span>Documento informativo emitido por <strong class="text-[#0F2342]">JASM Microcréditos</strong> · Conserva este comprobante.</span>
+            <span>Validación digital JASM-PRO</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: REGISTRAR GASTO / RETIRO AUTORIZADO ==================== -->
+  <div id="expenseModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400"><i data-lucide="receipt" class="w-5 h-5"></i></div>
+          <div>
+            <h3 class="text-base font-bold text-white">Registrar Gasto o Retiro Autorizado</h3>
+            <p class="text-xs text-slate-400">Descuenta directamente del efectivo en caja y balances</p>
+          </div>
+        </div>
+        <button type="button" data-close-modal="expenseModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="expenseForm" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Tipo de Egreso</label>
+          <select id="expenseType" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+            <option value="Gasto Operativo">Gasto Operativo (Gasolina, papelería, viáticos)</option>
+            <option value="Retiro Autorizado">Retiro Autorizado de Bóveda</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Concepto / Detalle</label>
+          <input type="text" id="expenseConcept" required placeholder="Ej. Gasolina ruta centro" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Monto ($)</label>
+            <input type="number" id="expenseAmount" min="1" step="1" required placeholder="250" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Cobrador / Responsable</label>
+            <select id="expenseCobrador" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+              <option value="Luis Mendoza">Luis Mendoza</option>
+              <option value="Carlos Ruiz">Carlos Ruiz</option>
+              <option value="Admin JASM">Admin JASM</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Autorizado por</label>
+          <input type="text" id="expenseAuthorizer" value="Director (Admin)" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="expenseModal" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Registrar Egreso</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: FICHA DEL CLIENTE DESDE PAGO EN CAJA ==================== -->
+  <div id="clientDetailModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-full bg-blue-600/20 border border-sky-500/30 flex items-center justify-center text-sky-400 font-bold" id="cdInitials">MC</div>
+          <div>
+            <h3 id="cdNombre" class="text-base font-bold text-white">Nombre del Cliente</h3>
+            <p id="cdCobrador" class="text-xs text-sky-400">Cobrador: —</p>
+          </div>
+        </div>
+        <button type="button" data-close-modal="clientDetailModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="grid grid-cols-2 gap-3 text-xs">
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800"><span class="text-slate-400 block">Teléfono / WhatsApp</span><span id="cdTel" class="font-semibold text-white">—</span></div>
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800"><span class="text-slate-400 block">Score Crediticio</span><span id="cdScore" class="font-bold text-emerald-400">—</span></div>
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800"><span class="text-slate-400 block">Crédito Otorgado</span><span id="cdMonto" class="font-bold text-white">$0</span></div>
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800"><span class="text-slate-400 block">Saldo Pendiente</span><span id="cdSaldo" class="font-bold text-sky-400">$0</span></div>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 text-xs space-y-1">
+        <div class="flex justify-between"><span class="text-slate-400">Dirección:</span><span id="cdDireccion" class="text-slate-200 font-medium">—</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Aval / Garantía:</span><span id="cdAval" class="text-slate-200 font-medium">—</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Último pago reportado:</span><span id="cdUltimoPago" class="text-emerald-400 font-bold">$0</span></div>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button type="button" id="cdOpenStatementBtn" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-[#D4AF37] border border-[#D4AF37]/30 text-xs font-semibold flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Hoja de Amortización</span></button>
+        <button type="button" data-close-modal="clientDetailModal" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Cerrar Expediente</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: NUEVO PRÉSTAMO ==================== -->
+  <div id="newLoanModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-sky-400"><i data-lucide="calculator" class="w-5 h-5"></i></div>
+          <div>
+            <h3 class="text-base font-bold text-white">Originar Nuevo Crédito</h3>
+            <p class="text-xs text-slate-400">Simulador automático de cuotas</p>
+          </div>
+        </div>
+        <button type="button" data-close-modal="newLoanModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="newLoanForm" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Nombre del Cliente</label>
+            <input type="text" id="loanClientName" required placeholder="Ej. Mariana Hernández" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Cobrador Asignado</label>
+            <select id="loanCobrador" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+              <option value="Luis Mendoza">Luis Mendoza</option>
+              <option value="Carlos Ruiz">Carlos Ruiz</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Monto a Prestar ($)</label>
+            <input type="number" id="loanAmount" value="5000" min="500" step="100" required class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Interés Total (%)</label>
+            <input type="number" id="loanRate" value="20" min="1" max="100" required class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Frecuencia de Pago</label>
+            <select id="loanFreq" class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+              <option value="Diaria">Diaria</option>
+              <option value="Semanal" selected>Semanal</option>
+              <option value="Quincenal">Quincenal</option>
+              <option value="Mensual">Mensual</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Número de Cuotas</label>
+            <input type="number" id="loanInstallments" value="10" min="1" max="60" required class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          </div>
+        </div>
+        <div class="p-4 rounded-xl bg-gradient-to-r from-blue-950/70 to-slate-900 border border-sky-500/25 space-y-3">
+          <div class="flex items-center justify-between">
+            <div><span class="text-xs text-slate-400 block">Cuota <span id="previewFreqLabel">Semanal</span></span><span id="previewInstallmentAmount" class="text-xl font-extrabold text-sky-400">$600</span></div>
+            <div class="text-right"><span class="text-xs text-slate-400 block">Total a Pagar</span><span id="previewTotalPayable" class="text-base font-bold text-emerald-400">$6,000</span></div>
+          </div>
+          <div class="max-h-36 overflow-y-auto border-t border-slate-800 pt-2">
+            <table class="w-full text-[11px] text-left">
+              <thead><tr class="text-slate-400 border-b border-slate-800/80"><th class="py-1">#</th><th class="py-1">Fecha</th><th class="py-1">Cuota</th><th class="py-1">Interés</th><th class="py-1">Capital</th><th class="py-1 text-right">Saldo</th></tr></thead>
+              <tbody id="amortizationPreviewBody" class="divide-y divide-slate-800/40 text-slate-300"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button type="button" data-close-modal="newLoanModal" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition">Cancelar</button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white text-xs font-bold shadow-lg shadow-blue-600/25 transition">Desembolsar Préstamo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PAGARÉ LEGAL LGTOC ==================== -->
+  <div id="pagareModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white flex items-center gap-2"><i data-lucide="file-check-2" class="w-5 h-5 text-sky-400"></i><span>Pagaré Mercantil (LGTOC México)</span></h3>
+        <button type="button" data-close-modal="pagareModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="pagareContent" class="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 leading-relaxed space-y-3 font-mono">
+        <p class="text-center font-bold text-white text-sm">PAGARÉ ÚNICO · JASM MICROCRÉDITOS</p>
+        <p>Debo y pagaré incondicionalmente por este Pagaré a la orden de <strong class="text-white">JASM MICROCRÉDITOS</strong>, en esta plaza o en cualquier otra que se me requiera de pago, la cantidad de <strong class="text-emerald-400">$12,000.00 MXN (DOCE MIL PESOS 00/100 M.N.)</strong>, valor recibido a mi entera satisfacción.</p>
+        <p>Este pagaré forma parte de una serie numerada del 1 al 10 y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos, conforme al artículo 79 de la <strong class="text-sky-400">Ley General de Títulos y Operaciones de Crédito (LGTOC)</strong>.</p>
+        <p>En caso de mora, causará un interés moratorio del <strong class="text-rose-400">5% mensual</strong> sobre saldos insolutos hasta su total liquidación.</p>
+        <div class="pt-4 border-t border-slate-800 flex justify-between text-[11px] text-slate-400"><span>Suscriptor: María González López</span><span>Firma: _______________________</span></div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" data-action="print-document" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5"><i data-lucide="printer" class="w-4 h-4"></i> Imprimir / Guardar PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PORTAL EXCLUSIVO DE CLIENTES ==================== -->
+  <div id="portalLinkModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0C1426] border border-slate-700/80 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white flex items-center gap-2"><i data-lucide="shield-check" class="w-5 h-5 text-emerald-400"></i><span>Portal Exclusivo para Clientes</span></h3>
+        <button type="button" data-close-modal="portalLinkModal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <p class="text-xs text-slate-300 leading-relaxed">Comparte este enlace con tus clientes registrados. El portal valida su teléfono/INE contra tu base de datos: <strong class="text-emerald-400">solo si existen en tu cartera</strong> les permite activar su cuenta y consultar su saldo y pagos.</p>
+      <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+        <span class="text-xs text-sky-400 truncate">https://jasm-creditos.app/portal?org=JASM-MX</span>
+        <button type="button" data-action="copy-portal-link" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shrink-0">Copiar</button>
+      </div>
+      <div class="pt-2 border-t border-slate-800 space-y-2">
+        <label class="block text-[11px] font-semibold text-slate-400 uppercase">Probar validación de acceso de cliente:</label>
+        <div class="flex gap-2">
+          <input type="text" id="testClientQuery" placeholder="Nombre del cliente" class="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+          <button type="button" data-action="validate-portal-client" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Validar</button>
+        </div>
+        <p id="portalValidationResult" class="text-xs hidden"></p>
+      </div>
+    </div>
+  </div>
+
+  <script src="utils.js"></script>
+  <script src="calculos.js"></script>
+  <script src="database.js"></script>
+  <script src="charts.js"></script>
+  <script src="dashboard.js"></script>
+  <script src="cobranza.js"></script>
+  <script src="clientes.js"></script>
+  <script src="balances.js"></script>
+  <script src="caja.js"></script>
+  <script src="reportes.js"></script>
+  <script src="modals.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
