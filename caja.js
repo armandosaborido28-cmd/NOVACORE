@@ -25,6 +25,18 @@ const JasmCaja = {
         <h3 class="text-base font-bold text-white">Historial de Cortes Diarios</h3>
         <div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="border-b border-slate-800 text-[11px] uppercase text-slate-400"><th class="py-2 px-3">Fecha</th><th class="py-2 px-3">Tipo</th><th class="py-2 px-3">Responsable</th><th class="py-2 px-3">Cobrado</th><th class="py-2 px-3 text-right">Saldo Cierre</th></tr></thead><tbody id="historialCortesBody" class="divide-y divide-slate-800/60 text-xs"></tbody></table></div>
       </div>
+
+      <div class="glass-card rounded-2xl p-5 space-y-4 border border-emerald-500/20">
+        <div><h3 class="text-base font-bold text-white">Capital de Inicio / Fondear Caja</h3><p class="text-xs text-slate-400">Aquí metes el dinero con el que vas a prestar. Sin capital en caja no te deja originar créditos.</p></div>
+        <form id="fondearCajaForm" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input type="number" id="fondeoMonto" min="1" step="any" required placeholder="Monto, ej. 50000" class="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500">
+          <select id="fondeoConcepto" class="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500">
+            <option value="Capital inicial">Capital inicial</option><option value="Aportación de capital">Aportación de capital</option><option value="Reinversión">Reinversión</option>
+          </select>
+          <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">+ Agregar capital</button>
+        </form>
+        <p class="text-[11px] text-slate-500">Solo el Director puede fondear. Queda registrado en movimientos de caja con hora y quién lo metió.</p>
+      </div>
       <div class="glass-card rounded-2xl p-5 space-y-4">
         <div><h3 class="text-base font-bold text-white">Usuarios y Roles</h3><p class="text-xs text-slate-400">Director, Gerente, Cobrador y Secretaria. Solo el Director agrega o quita usuarios.</p></div>
         <form id="nuevoUsuarioForm" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -38,6 +50,19 @@ const JasmCaja = {
         <p class="text-[11px] text-slate-500">Permisos: Gerente ve todo y puede prestar · Cobrador solo Cobranza · Secretaria Inicio, Cobranza y Clientes, sin Caja ni Balances.</p>
       </div>`;
     document.getElementById('nuevoUsuarioForm')?.addEventListener('submit', (e) => this.agregarUsuario(e));
+    document.getElementById('fondearCajaForm')?.addEventListener('submit', (e) => this.fondearCaja(e));
+  },
+  fondearCaja(e) {
+    e.preventDefault(); const s = JasmDB.state;
+    if (s.userRole !== 'Director') { JasmUtils.showToast('Solo el Director puede agregar capital.', 'error'); return; }
+    const monto = Math.round(Number(document.getElementById('fondeoMonto').value) * 100) / 100;
+    const concepto = document.getElementById('fondeoConcepto').value;
+    if (!Number.isFinite(monto) || monto <= 0) { JasmUtils.showToast('Monto inválido.', 'error'); return; }
+    s.saldoInicialCaja = Math.round(((s.saldoInicialCaja || 0) + monto) * 100) / 100;
+    s.movimientosCaja.unshift({ hora: JasmUtils.nowTime(), concepto: concepto + ': ' + JasmUtils.fmt(monto) + ' (' + JasmDB.quien() + ')', tipo: 'Ingreso', monto });
+    JasmDB.save(); document.getElementById('fondeoMonto').value = '';
+    JasmApp.refreshAll();
+    JasmUtils.showToast('Capital agregado: ' + JasmUtils.fmt(monto) + ' · Caja: ' + JasmUtils.fmt(s.cajaDisponible), 'success');
   },
   agregarUsuario(e) {
     e.preventDefault(); const s = JasmDB.state;
@@ -72,7 +97,7 @@ const JasmCaja = {
     const s = JasmDB.state; if (s.cajaOverrideMode !== 'auto') return;
     const h = new Date().getHours(); const open = h >= 8 && h < 22;
     if (s.cajaAbierta && !open) { s.cajaAbierta = false; if (trigger) this.registrarCorte('Automático (10:00 PM)', 'Sistema JASM'); JasmDB.save(); }
-    else if (!s.cajaAbierta && open) { s.cajaAbierta = true; s.saldoInicialCaja = s.cajaDisponible; JasmDB.save(); }
+    else if (!s.cajaAbierta && open) { s.cajaAbierta = true; JasmDB.save(); }
     this.render();
   },
   toggleManualDirector() {
