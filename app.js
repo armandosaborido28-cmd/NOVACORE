@@ -6,7 +6,8 @@ const JasmApp = {
   PERMISOS_BASE: {
     Director: ['dashboard', 'cobranza', 'clientes', 'balances', 'caja', 'prestar'],
     Gerente: ['dashboard', 'cobranza', 'clientes', 'balances', 'caja', 'prestar'],
-    Cobrador: ['cobranza']
+    Cobrador: ['cobranza'],
+    Secretaria: ['dashboard', 'cobranza', 'clientes']
   },
   tab: 'dashboard',
 
@@ -18,16 +19,29 @@ const JasmApp = {
     poner('dateBox', document.getElementById('currentDateLabel')?.parentElement);
   },
 
+  sincronizarUsuarios() {
+    const s = JasmDB.state;
+    if (!Array.isArray(s.usuarios) || !s.usuarios.length) s.usuarios = [{ id: 1, nombre: 'Director', rol: 'Director', activo: true }];
+    const activo = s.usuarios.find(u => u.id === s.usuarioActivoId && u.activo !== false) || s.usuarios[0];
+    s.usuarioActivoId = activo.id; s.userRole = activo.rol; s.nombreUsuario = activo.nombre;
+    const sel = document.getElementById('activeUserRole');
+    if (sel) { sel.innerHTML = s.usuarios.filter(u => u.activo !== false).map(u => '<option value="' + u.id + '" class="bg-slate-900">' + u.nombre + ' · ' + u.rol + '</option>').join(''); sel.value = String(activo.id); }
+    const cobradores = s.usuarios.filter(u => u.activo !== false && ['Cobrador','Gerente','Director'].includes(u.rol));
+    ['loanCobrador','expenseCobrador'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = cobradores.map(u => '<option value="' + u.nombre + '">' + u.nombre + ' (' + u.rol + ')</option>').join(''); });
+  },
+
   init() {
     this.prepararEncabezado();
     JasmDB.load();
     JasmDashboard.mount(); JasmCobranza.mount(); JasmClientes.mount(); JasmBalances.mount(); JasmCaja.mount();
+    this.sincronizarUsuarios();
     const roleSelect = document.getElementById('activeUserRole');
     if (roleSelect) {
-      roleSelect.value = JasmDB.state.userRole;
       roleSelect.addEventListener('change', (e) => {
-        JasmDB.state.userRole = e.target.value; JasmDB.save();
+        JasmDB.state.usuarioActivoId = Number(e.target.value);
+        this.sincronizarUsuarios(); JasmDB.save();
         this.aplicarRol(); JasmCaja.render();
+        JasmUtils.showToast('Usuario activo: ' + JasmDB.state.nombreUsuario + ' (' + JasmDB.state.userRole + ')', 'success');
       });
     }
     JasmCaja.evaluateSchedule(false);
@@ -74,6 +88,7 @@ const JasmApp = {
       const tab = e.target.closest('[data-tab]'); if (tab) { this.switchTab(tab.dataset.tab); return; }
       const sub = e.target.closest('[data-subfilter]'); if (sub) { JasmCobranza.setFilter(sub.dataset.subfilter); return; }
       const pay = e.target.closest('[data-pay-id]'); if (pay) { JasmCobranza.registerPayment(Number(pay.dataset.payId)); return; }
+      const delUser = e.target.closest('[data-delete-user]'); if (delUser) { JasmCaja.borrarUsuario(Number(delUser.dataset.deleteUser)); return; }
       const stmt = e.target.closest('[data-statement-id]'); if (stmt) { JasmModals.openLoanStatement(stmt.dataset.statementId); return; }
       const cli = e.target.closest('[data-client-payment-id]'); if (cli) { JasmModals.openClientDetail(cli.dataset.clientPaymentId); return; }
       const cls = e.target.closest('[data-close-modal]'); if (cls) { JasmModals.close(cls.dataset.closeModal); return; }

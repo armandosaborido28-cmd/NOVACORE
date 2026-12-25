@@ -24,7 +24,49 @@ const JasmCaja = {
       <div class="glass-card rounded-2xl p-5 space-y-3">
         <h3 class="text-base font-bold text-white">Historial de Cortes Diarios</h3>
         <div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="border-b border-slate-800 text-[11px] uppercase text-slate-400"><th class="py-2 px-3">Fecha</th><th class="py-2 px-3">Tipo</th><th class="py-2 px-3">Responsable</th><th class="py-2 px-3">Cobrado</th><th class="py-2 px-3 text-right">Saldo Cierre</th></tr></thead><tbody id="historialCortesBody" class="divide-y divide-slate-800/60 text-xs"></tbody></table></div>
+      </div>
+      <div class="glass-card rounded-2xl p-5 space-y-4">
+        <div><h3 class="text-base font-bold text-white">Usuarios y Roles</h3><p class="text-xs text-slate-400">Director, Gerente, Cobrador y Secretaria. Solo el Director agrega o quita usuarios.</p></div>
+        <form id="nuevoUsuarioForm" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input type="text" id="nuevoUsuarioNombre" required placeholder="Nombre del usuario" class="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+          <select id="nuevoUsuarioRol" class="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">
+            <option value="Gerente">Gerente</option><option value="Cobrador">Cobrador</option><option value="Secretaria">Secretaria</option><option value="Director">Director</option>
+          </select>
+          <button type="submit" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold">+ Agregar usuario</button>
+        </form>
+        <div id="usuariosLista" class="space-y-2"></div>
+        <p class="text-[11px] text-slate-500">Permisos: Gerente ve todo y puede prestar · Cobrador solo Cobranza · Secretaria Inicio, Cobranza y Clientes, sin Caja ni Balances.</p>
       </div>`;
+    document.getElementById('nuevoUsuarioForm')?.addEventListener('submit', (e) => this.agregarUsuario(e));
+  },
+  agregarUsuario(e) {
+    e.preventDefault(); const s = JasmDB.state;
+    if (s.userRole !== 'Director') { JasmUtils.showToast('Solo el Director puede agregar usuarios.', 'error'); return; }
+    const nombre = document.getElementById('nuevoUsuarioNombre').value.trim();
+    const rol = document.getElementById('nuevoUsuarioRol').value;
+    if (!nombre) return;
+    if (s.usuarios.some(u => u.nombre.toLowerCase() === nombre.toLowerCase())) { JasmUtils.showToast('Ese usuario ya existe.', 'error'); return; }
+    const id = Math.max(0, ...s.usuarios.map(u => u.id)) + 1;
+    s.usuarios.push({ id, nombre, rol, activo: true });
+    JasmDB.save(); JasmApp.sincronizarUsuarios(); this.renderUsuarios();
+    document.getElementById('nuevoUsuarioNombre').value = '';
+    JasmUtils.showToast('Usuario agregado: ' + nombre + ' (' + rol + ')', 'success');
+  },
+  borrarUsuario(id) {
+    const s = JasmDB.state;
+    if (s.userRole !== 'Director') { JasmUtils.showToast('Solo el Director puede quitar usuarios.', 'error'); return; }
+    const u = s.usuarios.find(x => x.id === id); if (!u) return;
+    if (u.id === s.usuarioActivoId) { JasmUtils.showToast('No puedes quitar al usuario activo. Cambia de usuario primero.', 'error'); return; }
+    if (u.rol === 'Director' && s.usuarios.filter(x => x.rol === 'Director').length <= 1) { JasmUtils.showToast('Debe quedar al menos un Director.', 'error'); return; }
+    if (!confirm('¿Quitar a ' + u.nombre + ' (' + u.rol + ')?')) return;
+    s.usuarios = s.usuarios.filter(x => x.id !== id);
+    JasmDB.save(); JasmApp.sincronizarUsuarios(); this.renderUsuarios();
+    JasmUtils.showToast('Usuario quitado: ' + u.nombre, 'success');
+  },
+  renderUsuarios() {
+    const box = document.getElementById('usuariosLista'); if (!box) return;
+    const s = JasmDB.state, limpio = t => String(t).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    box.innerHTML = s.usuarios.map(u => '<div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-900 border border-slate-800"><div><span class="text-sm font-bold text-white">' + limpio(u.nombre) + '</span> <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-600/15 text-sky-400 border border-sky-500/25 font-bold">' + limpio(u.rol) + '</span>' + (u.id === s.usuarioActivoId ? ' <span class="text-[11px] text-emerald-400 font-bold">Activo</span>' : '') + '</div><button type="button" data-delete-user="' + u.id + '" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 text-xs font-semibold">Quitar</button></div>').join('');
   },
   evaluateSchedule(trigger) {
     const s = JasmDB.state; if (s.cajaOverrideMode !== 'auto') return;
@@ -47,6 +89,7 @@ const JasmCaja = {
     JasmUtils.copyText(`Caja JASM: Inicial ${fmt(s.saldoInicialCaja)} | Cobrado ${fmt(s.cobradoHoy)} (Cap ${fmt(s.capitalCobradoHoy)} / Int ${fmt(s.interesCobradoHoy)}) | Prestado ${fmt(s.prestadoHoy)} | Final ${fmt(s.cajaDisponible)}`);
   },
   render() {
+    this.renderUsuarios();
     const s = JasmDB.state; const fmt = JasmUtils.fmt;
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     set('cajaSaldoInicial', fmt(s.saldoInicialCaja)); set('cajaSaldoHeader', fmt(s.cajaDisponible));
