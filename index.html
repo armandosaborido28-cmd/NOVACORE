@@ -379,7 +379,14 @@
             </select>
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="flex items-center gap-3 p-3 rounded-xl bg-slate-900 border border-slate-700">
+            <img id="loanClientPhotoPreview" alt="Foto del cliente" class="hidden w-14 h-14 rounded-full object-cover border border-sky-500/40">
+            <div id="loanClientPhotoEmpty" class="w-14 h-14 rounded-full bg-blue-600/20 border border-sky-500/30 flex items-center justify-center text-sky-400 text-xs font-bold">FOTO</div>
+            <div class="flex-1"><label class="block text-xs font-medium text-slate-300 mb-1">Foto del cliente</label>
+            <input type="file" id="loanClientPhoto" accept="image/*" capture="environment" class="w-full text-xs text-slate-300 file:mr-2 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-blue-600 file:text-white file:text-xs file:font-semibold">
+            <p class="text-[11px] text-slate-500 mt-1">Se guarda en su perfil para reconocerlo en cobranza.</p></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-medium text-slate-300 mb-1">Monto a Prestar ($)</label>
             <input type="number" id="loanAmount" value="5000" min="500" step="100" required class="loan-sim-input w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-sky-500">

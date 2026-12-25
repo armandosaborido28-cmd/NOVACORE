@@ -67,7 +67,7 @@ const JasmApp = {
     show('headerCajaBadge', tabId === 'dashboard' || tabId === 'caja');
   },
 
-  refreshAll() { JasmDashboard.render(); JasmCobranza.render(); JasmClientes.render(); JasmBalances.render(); JasmCaja.render(); if (typeof lucide !== 'undefined') lucide.createIcons(); },
+  refreshAll() { JasmDashboard.render(); JasmCharts.init(); JasmCobranza.render(); JasmClientes.render(); JasmBalances.render(); JasmCaja.render(); if (typeof lucide !== 'undefined') lucide.createIcons(); },
 
   bindEvents() {
     document.addEventListener('click', (e) => {
@@ -95,6 +95,7 @@ const JasmApp = {
     document.getElementById('searchCobranza')?.addEventListener('input', () => JasmCobranza.render());
     document.getElementById('newLoanForm')?.addEventListener('submit', (e) => JasmModals.handleCreateLoan(e));
     document.getElementById('expenseForm')?.addEventListener('submit', (e) => JasmModals.handleCreateExpense(e));
+    document.getElementById('loanClientPhoto')?.addEventListener('change', async (e) => { const foto = await JasmModals.leerFoto(e.target.files?.[0]).catch(()=> ''); const img=document.getElementById('loanClientPhotoPreview'); if(img && foto){ img.src=foto; img.classList.remove('hidden'); document.getElementById('loanClientPhotoEmpty')?.classList.add('hidden'); } });
     document.querySelectorAll('.loan-sim-input').forEach(i => i.addEventListener('input', () => JasmModals.updateLoanPreview()));
   }
 };

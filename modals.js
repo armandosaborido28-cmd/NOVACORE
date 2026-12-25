@@ -1,7 +1,9 @@
 const JasmModals = {
   open(id) { const el = document.getElementById(id); if (el) el.classList.remove('hidden'); if (typeof lucide !== 'undefined') lucide.createIcons(); },
   close(id) { const el = document.getElementById(id); if (el) el.classList.add('hidden'); },
-  openNewLoan() { if (!JasmDB.state.cajaAbierta) { JasmUtils.showToast('Caja cerrada.', 'error'); return; } this.open('newLoanModal'); this.updateLoanPreview(); },
+  openNewLoan() { if (!JasmDB.state.cajaAbierta) { JasmUtils.showToast('Caja cerrada.', 'error'); return; } this.fotoCliente=''; const inp=document.getElementById('loanClientPhoto'); if(inp) inp.value=''; document.getElementById('loanClientPhotoPreview')?.classList.add('hidden'); document.getElementById('loanClientPhotoEmpty')?.classList.remove('hidden'); this.open('newLoanModal'); this.updateLoanPreview(); },
+  fotoCliente: '',
+  async leerFoto(file) { if (!file) return ''; const bmp = await createImageBitmap(file); const esc = Math.min(1, 480 / Math.max(bmp.width, bmp.height)); const c = document.createElement('canvas'); c.width = Math.round(bmp.width*esc); c.height = Math.round(bmp.height*esc); c.getContext('2d').drawImage(bmp,0,0,c.width,c.height); return c.toDataURL('image/jpeg',0.82); },
   updateLoanPreview() {
     const a = parseFloat(document.getElementById('loanAmount')?.value) || 0;
     const r = parseFloat(document.getElementById('loanRate')?.value) || 0;
@@ -10,19 +12,26 @@ const JasmModals = {
     document.getElementById('previewInstallmentAmount').textContent = JasmUtils.fmt(Math.ceil(total / c));
     document.getElementById('previewTotalPayable').textContent = JasmUtils.fmt(total);
   },
-  handleCreateLoan(e) {
+  async handleCreateLoan(e) {
     e.preventDefault(); const s = JasmDB.state;
     const nombre = document.getElementById('loanClientName').value.trim();
     const monto = parseFloat(document.getElementById('loanAmount').value);
     const rate = parseFloat(document.getElementById('loanRate').value);
     const count = parseInt(document.getElementById('loanInstallments').value);
     const freq = document.getElementById('loanFreq').value;
-    if (monto > s.cajaDisponible) { JasmUtils.showToast('Saldo insuficiente.', 'error'); return; }
-    const intGen = monto * (rate / 100); const total = monto + intGen; const cuota = Math.ceil(total / count);
-    s.cajaDisponible -= monto; s.capitalActivo += monto; s.prestadoHoy += monto; s.interesGeneradoHoy += intGen; s.metaHoy += cuota;
-    s.clientes.unshift({ nombre, monto, saldo: total, frecuencia: freq, avance: 0, score: 850, scoreColor: 'Verde' });
-    s.cuotasHoy.unshift({ id: Date.now(), cliente: nombre, tel: '525500000000', cuota, mora: 0, frecuencia: freq, pagado: false, atraso: '1ra Cuota' });
-    this.close('newLoanModal'); JasmDB.save(); JasmApp.refreshAll(); JasmUtils.showToast('Crédito otorgado.', 'success');
+    const cobrador = document.getElementById('loanCobrador')?.value || '';
+    if (!nombre || !(monto > 0)) { JasmUtils.showToast('Falta nombre o monto.', 'error'); return; }
+    if (monto > s.cajaDisponible) { JasmUtils.showToast('Saldo insuficiente en caja.', 'error'); return; }
+    let foto = '';
+    try { foto = await this.leerFoto(document.getElementById('loanClientPhoto')?.files?.[0]); } catch (_) { foto=''; }
+    const modalidad = { Diaria:'diario', Semanal:'semanal', Quincenal:'quincenal', Mensual:'mensual' }[freq] || 'semanal';
+    let cliente = s.clientes.find(c => c.nombre.toLowerCase() === nombre.toLowerCase());
+    if (!cliente) cliente = JasmDB.nuevoCliente({ nombre, foto, cobrador, frecuencia: freq });
+    else if (foto) { cliente.foto = foto; }
+    if (!cliente) { JasmUtils.showToast('No se pudo guardar el cliente.', 'error'); return; }
+    const prestamo = JasmDB.nuevoPrestamo({ clienteId: cliente.id, capital: monto, fechaInicio: JasmCalc.hoyLocal(), plazoDias: count, tasa: rate/100, modalidad, tipoInteres: 'plano' });
+    if (!prestamo) { JasmUtils.showToast('No se pudo guardar el préstamo.', 'error'); return; }
+    this.close('newLoanModal'); JasmApp.refreshAll(); JasmUtils.showToast('Crédito otorgado a ' + nombre + '.', 'success');
   },
   handleCreateExpense(e) {
     e.preventDefault(); const s = JasmDB.state;

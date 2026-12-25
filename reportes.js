@@ -1,5 +1,9 @@
 // ==================== MÓDULO 9: REPORTES ====================
+// Adaptador: reportes habla con el sistema real (JasmDB / JasmUtils / JasmCaja)
 window.JASM = window.JASM || {};
+Object.defineProperty(window.JASM, 'db', { get: () => ({ state: JasmDB.state }) });
+window.JASM.utils = JasmUtils;
+window.JASM.caja = { recalculateCorte: () => (typeof JasmCaja.recalculateCorte === 'function' ? JasmCaja.recalculateCorte() : null) };
 window.JASM.reportes = {
   copySummaryToClipboard() {
     const { state } = window.JASM.db || {};
