@@ -1,3 +1,4 @@
+// cobranza.js - la cobranza sale de préstamos y pagos; los totales se recalculan en JasmDB.save()
 const JasmCobranza = {
   mount() {
     const container = document.getElementById('view-cobranza'); if (!container) return;
@@ -10,7 +11,8 @@ const JasmCobranza = {
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="glass-card rounded-2xl p-5 lg:col-span-2 space-y-4">
           <div class="flex justify-between items-center"><h2 class="text-lg font-bold text-white">Cuotas Programadas</h2><input type="text" id="searchCobranza" placeholder="Buscar..." class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"></div>
-          <div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="border-b border-slate-800 text-[11px] uppercase text-slate-400"><th class="py-3 px-2">Cliente</th><th class="py-3 px-2">Pago diario</th><th class="py-3 px-2">Atraso</th><th class="py-3 px-2">Por cobrar</th><th class="py-3 px-2">Estatus</th><th class="py-3 px-2 text-right">Acción</th></tr></thead><tbody id="cobranzaTableBody" class="divide-y divide-slate-800/60 text-sm"></tbody></table></div>
+          <div id="cobranzaVacio" class="hidden text-xs text-slate-400 py-6 text-center">Aún no hay préstamos por cobrar.</div>
+          <div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="border-b border-slate-800 text-[11px] uppercase text-slate-400"><th class="py-3 px-2">Cliente</th><th class="py-3 px-2">Cuota</th><th class="py-3 px-2">Atraso</th><th class="py-3 px-2">Por cobrar</th><th class="py-3 px-2">Estatus</th><th class="py-3 px-2 text-right">Acción</th></tr></thead><tbody id="cobranzaTableBody" class="divide-y divide-slate-800/60 text-sm"></tbody></table></div>
         </div>
         <div class="glass-card rounded-2xl p-5 space-y-4">
           <h3 class="text-base font-bold text-white border-b border-slate-800 pb-2">Cuadre de Cobrador</h3>
@@ -19,10 +21,11 @@ const JasmCobranza = {
             <div class="flex justify-between text-slate-400"><span>Recaudado:</span><span id="cuadreRecaudado" class="text-emerald-400 font-bold">$0</span></div>
             <div class="flex justify-between text-slate-400"><span>Pendiente:</span><span id="cuadrePendiente" class="text-sky-400 font-semibold">$0</span></div>
           </div>
-          <button type="button" data-action="close-cuadre" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">Cerrar Cuadre</button>
+          <button type="button" id="btnCerrarCuadre" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">Cerrar Cuadre</button>
           <button type="button" data-action="copy-caja-summary" class="w-full py-2.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">Copiar Reporte</button>
         </div>
       </div>`;
+    document.getElementById('btnCerrarCuadre')?.addEventListener('click', () => this.cerrarCuadre());
   },
 
   setFilter(f) {
@@ -34,20 +37,15 @@ const JasmCobranza = {
     this.render();
   },
 
-  cliente(id) {
-    return JasmDB.state.clientes.find(c => c.id === id)
-      || JasmDB.getDefaultState().clientes.find(c => c.id === id)
-      || { nombre: 'Cliente ' + id };
-  },
+  cliente(id) { return JasmDB.state.clientes.find(c => c.id === id) || { nombre: 'Cliente ' + id }; },
 
   // Una sola lista: de aquí salen la tabla, la meta, lo recaudado y lo pendiente
   filas() {
     const hoy = JasmCalc.hoyLocal();
     const pagos = JasmDB.state.pagos;
-    return JasmDB.state.prestamos.map(p => {
+    return JasmDB.state.prestamos.filter(p => p.fechaInicio <= hoy).map(p => {
       const e = JasmCalc.estado(p, pagos, hoy);
-      const deHoy = pagos.filter(x => x.prestamoId === p.id && x.fecha === hoy);
-      const cobradoHoy = deHoy.reduce((t, x) => t + Math.round(x.monto * 100), 0) / 100;
+      const cobradoHoy = pagos.filter(x => x.prestamoId === p.id && x.fecha === hoy).reduce((t, x) => t + Math.round(x.monto * 100), 0) / 100;
       const antes = JasmCalc.estado(p, pagos.filter(x => x.fecha !== hoy), hoy);
       return { p, e, cobradoHoy, meta: antes.cobrarHoy, nombre: this.cliente(p.clienteId).nombre };
     }).filter(f => f.e.saldo > 0 || f.cobradoHoy > 0);
@@ -55,24 +53,29 @@ const JasmCobranza = {
 
   registerPayment(id) {
     const s = JasmDB.state;
-    if (!s.cajaAbierta) { JasmUtils.showToast('Caja cerrada: Pide al Director abrir caja.', 'error'); return; }
+    if (!s.cajaAbierta) { JasmUtils.showToast('Caja cerrada: pide al Director abrir caja.', 'error'); return; }
     const fila = this.filas().find(f => f.p.id === Number(id)); if (!fila) return;
     const sugerido = fila.e.cobrarHoy || Math.min(fila.p.cuotas[0].monto, fila.e.saldo);
     const texto = prompt('¿Cuánto pagó ' + fila.nombre + '?', sugerido);
     if (texto === null) return;
-    const monto = Math.round(Number(texto.replace(/[$,\s]/g, '')) * 100) / 100;
+    const monto = Math.round(Number(String(texto).replace(/[$,\s]/g, '')) * 100) / 100;
     const pago = JasmDB.registrarPago(fila.p.id, monto, JasmCalc.hoyLocal());
     if (!pago) { JasmUtils.showToast('Monto no válido o mayor al saldo de ' + JasmUtils.fmt(fila.e.saldo), 'error'); return; }
 
     const despues = JasmCalc.estado(fila.p, s.pagos);
     const cap = Math.round((despues.capitalCobrado - fila.e.capitalCobrado) * 100) / 100;
     const int = Math.round((monto - cap) * 100) / 100;
-    s.cobradoHoy += monto; s.capitalCobradoHoy += cap; s.interesCobradoHoy += int; s.cajaDisponible += monto; s.interesesCobrados += int;
-    const c = this.cliente(fila.p.clienteId);
-    const now = JasmUtils.nowTime();
-    s.pagosReportadosHoy.unshift({ id: Date.now(), hora: now, cliente: fila.nombre, cobrador: 'Luis Mendoza', capital: cap, interes: int, total: monto, tel: '—', direccion: 'Sin registrar', aval: 'Sin registrar', montoCredito: fila.p.capital, saldoRestante: despues.saldo, score: c.score ? c.score + ' pts (' + c.scoreColor + ')' : '—' });
-    s.movimientosCaja.unshift({ hora: now, concepto: 'Cobro reportado: ' + fila.nombre + ' (Luis Mendoza)', tipo: 'Ingreso', monto });
+    const c = this.cliente(fila.p.clienteId), now = JasmUtils.nowTime(), quien = JasmDB.quien();
+    s.pagosReportadosHoy.unshift({ id: pago.id, hora: now, cliente: fila.nombre, cobrador: quien, capital: cap, interes: int, total: monto,
+      tel: c.tel || '—', direccion: c.direccion || 'Sin registrar', aval: c.aval || 'Sin registrar', montoCredito: fila.p.capital, saldoRestante: despues.saldo,
+      score: JasmCalc.calificar(fila.p.clienteId, s.prestamos, s.pagos).pts + ' pts' });
+    s.movimientosCaja.unshift({ hora: now, concepto: 'Cobro reportado: ' + fila.nombre + ' (' + quien + ')', tipo: 'Ingreso', monto });
     JasmDB.save(); JasmApp.refreshAll(); JasmUtils.showToast('Pago registrado: ' + JasmUtils.fmt(monto), 'success');
+  },
+
+  cerrarCuadre() {
+    const f = this.filas(), suma = g => f.reduce((t, x) => t + Math.round(g(x) * 100), 0) / 100, fmt = JasmUtils.fmt;
+    JasmUtils.showToast('Cuadre: meta ' + fmt(suma(x => x.meta)) + ' · recaudado ' + fmt(suma(x => x.cobradoHoy)) + ' · pendiente ' + fmt(suma(x => x.e.cobrarHoy)), 'success');
   },
 
   render() {
@@ -83,6 +86,7 @@ const JasmCobranza = {
     set('cuadreAsignado', fmt(suma(f => f.meta)));
     set('cuadreRecaudado', fmt(suma(f => f.cobradoHoy)));
     set('cuadrePendiente', fmt(suma(f => f.e.cobrarHoy)));
+    document.getElementById('cobranzaVacio')?.classList.toggle('hidden', filas.length > 0);
     const tbody = document.getElementById('cobranzaTableBody'); if (!tbody) return;
     const q = (document.getElementById('searchCobranza')?.value || '').toLowerCase();
     const limpio = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
@@ -95,4 +99,3 @@ const JasmCobranza = {
     });
   }
 };
-
