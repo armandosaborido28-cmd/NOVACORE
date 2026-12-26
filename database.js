@@ -1,13 +1,15 @@
 // database.js - guarda en el navegador y arranca en cero. Mantiene la misma interfaz de JasmDB.
 const JasmDB = {
-  STORAGE_KEY: 'NOVACORE_STATE_V2',   // clave nueva: arranca limpio y no toca lo guardado antes
+  STORAGE_KEY: 'NOVACORE_STATE_V2',
   VERSION: 2,
   bloqueado: false,
   state: null,
 
   getDefaultState() {
     return {
-      version: 2, userRole: 'Director', nombreUsuario: '', cajaAbierta: true, cajaOverrideMode: 'auto',
+      version: 2, userRole: 'Director', nombreUsuario: 'Director', usuarioActivoId: 1,
+      usuarios: [{ id: 1, nombre: 'Director', rol: 'Director', activo: true }],
+      cajaAbierta: true, cajaOverrideMode: 'auto',
       saldoInicialCaja: 0, capitalActivo: 0, interesesCobrados: 0, cajaDisponible: 0, moraTotal: 0, metaHoy: 0,
       cobradoHoy: 0, capitalCobradoHoy: 0, interesCobradoHoy: 0, prestadoHoy: 0, interesGeneradoHoy: 0, gastosHoy: 0,
       cobranzaFilter: 'todas', diaDeEstado: '',
@@ -22,16 +24,20 @@ const JasmDB = {
       const saved = localStorage.getItem(this.STORAGE_KEY);
       this.state = Object.assign(this.getDefaultState(), saved ? JSON.parse(saved) : {});
     } catch (e) {
-      // Si la lectura falla, NO se sobrescribe lo guardado
       this.bloqueado = true;
       this.state = this.getDefaultState();
       alert('No se pudieron leer tus datos. No se guardará nada para no borrarlos.');
     }
+    if (!Array.isArray(this.state.usuarios) || !this.state.usuarios.length) {
+      this.state.usuarios = [{ id: 1, nombre: 'Director', rol: 'Director', activo: true }];
+      this.state.usuarioActivoId = 1;
+    }
+    if (!this.state.nombreUsuario) this.state.nombreUsuario = 'Director';
+    if (!this.state.usuarioActivoId) this.state.usuarioActivoId = 1;
     this.cambioDeDia(); this.sincronizar();
     return this.state;
   },
 
-  // Lo de "hoy" se reinicia cada día
   cambioDeDia() {
     const hoy = JasmCalc.hoyLocal();
     if (this.state.diaDeEstado !== hoy) { this.state.diaDeEstado = hoy; this.state.pagosReportadosHoy = []; }
@@ -45,7 +51,6 @@ const JasmDB = {
     return (c(s.saldoInicialCaja || 0) + cobrado - prestado - gastos) / 100;
   },
 
-  // Los totales que leen los demás módulos se recalculan SIEMPRE desde préstamos y pagos
   sincronizar() {
     const s = this.state, hoy = JasmCalc.hoyLocal(), c = n => Math.round(n * 100);
     const r = JasmCalc.resumen(s.prestamos, s.pagos, hoy);
@@ -98,7 +103,7 @@ const JasmDB = {
     if (!prestamo || !dia || !(monto > 0)) return null;
     const pagado = this.state.pagos.filter(x => x.prestamoId === prestamoId)
       .reduce((t, x) => t + Math.round(x.monto * 100), 0);
-    if (pagado + Math.round(monto * 100) > Math.round(prestamo.total * 100)) return null;  // no cobrar de más
+    if (pagado + Math.round(monto * 100) > Math.round(prestamo.total * 100)) return null;
     const id = Math.max(0, ...this.state.pagos.map(x => x.id)) + 1;
     const pago = { id, prestamoId, fecha: dia, monto, metodo: extra.metodo || 'Efectivo', quien: this.quien() };
     this.state.pagos.push(pago);
@@ -120,4 +125,3 @@ const JasmDB = {
     this.cambioDeDia(); this.save();
   }
 };
-
