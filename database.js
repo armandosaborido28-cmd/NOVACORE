@@ -7,7 +7,7 @@ const JasmDB = {
 
   getDefaultState() {
     return {
-      version: 2, userRole: 'Director', nombreUsuario: 'Director', usuarioActivoId: 1, usuarios: [{ id: 1, nombre: 'Director', rol: 'Director', activo: true }], cajaAbierta: true, cajaOverrideMode: 'auto',
+      version: 2, userRole: 'Director', nombreUsuario: '', cajaAbierta: true, cajaOverrideMode: 'auto',
       saldoInicialCaja: 0, capitalActivo: 0, interesesCobrados: 0, cajaDisponible: 0, moraTotal: 0, metaHoy: 0,
       cobradoHoy: 0, capitalCobradoHoy: 0, interesCobradoHoy: 0, prestadoHoy: 0, interesGeneradoHoy: 0, gastosHoy: 0,
       cobranzaFilter: 'todas', diaDeEstado: '',
@@ -27,7 +27,6 @@ const JasmDB = {
       this.state = this.getDefaultState();
       alert('No se pudieron leer tus datos. No se guardará nada para no borrarlos.');
     }
-    if (!Array.isArray(this.state.usuarios) || !this.state.usuarios.length) this.state.usuarios = [{ id: 1, nombre: 'Director', rol: 'Director', activo: true }];
     this.cambioDeDia(); this.sincronizar();
     return this.state;
   },
@@ -121,3 +120,4 @@ const JasmDB = {
     this.cambioDeDia(); this.save();
   }
 };
+
