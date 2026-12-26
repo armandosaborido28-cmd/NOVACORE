@@ -1,3 +1,22 @@
+// Visor de errores: si algo falla, lo muestra en pantalla (útil en el celular). Si todo va bien, no se ve.
+(() => {
+  if (typeof window === 'undefined') return;
+  const mostrar = (txt) => {
+    let b = document.getElementById('nc-errores');
+    if (!b) {
+      b = document.createElement('div'); b.id = 'nc-errores';
+      b.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;max-height:45vh;overflow:auto;background:#7f1d1d;color:#fff;font:12px/1.4 monospace;padding:10px;border-radius:10px;white-space:pre-wrap';
+      (document.body || document.documentElement).appendChild(b);
+    }
+    b.textContent += txt + '\n';
+  };
+  window.addEventListener('error', e => {
+    if (e.target && e.target !== window && (e.target.src || e.target.href)) mostrar('No se pudo cargar: ' + (e.target.src || e.target.href));
+    else mostrar('Error: ' + e.message + ' (' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ')');
+  }, true);
+  window.addEventListener('unhandledrejection', e => mostrar('Error: ' + ((e.reason && e.reason.message) || e.reason)));
+})();
+
 // calculos.js - una sola fuente para todas las cuentas de Nova Core (compatible con la versión anterior)
 const JasmCalc = (() => {
   const DIA = 86400000;
@@ -156,3 +175,4 @@ const JasmCalc = (() => {
   return { crearPrestamo, estado, resumen, accionPorMora, calificar, politica, hoyLocal };
 })();
 if (typeof module !== 'undefined') module.exports = JasmCalc;
+
