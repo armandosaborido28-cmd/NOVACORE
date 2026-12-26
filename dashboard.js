@@ -78,3 +78,4 @@ const JasmDashboard = {
     document.getElementById('dashVacio')?.classList.toggle('hidden', d.prestamos > 0);
   }
 };
+
